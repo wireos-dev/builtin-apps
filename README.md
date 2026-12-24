@@ -1,0 +1,25 @@
+# Built-in apps
+
+The apps that come with [WireOS](https://github.com/wireos-dev/wireos).
+Each is a [ViewWire](https://github.com/wireos-dev/viewwire) app that runs
+as a process of its own: the WireOS launcher starts it and shows it on the
+user's display.
+
+| App | What it is |
+|---|---|
+| [`calculator`](calculator) | A calculator |
+
+## Build and test
+
+```sh
+cargo build
+./scripts/check.sh
+```
+
+An app is not run by hand: it speaks the ViewWire protocol on its standard
+input, which its host passes to it as a Unix domain socket. To see the
+apps, run WireOS.
+
+## License
+
+[MIT](LICENSE)
