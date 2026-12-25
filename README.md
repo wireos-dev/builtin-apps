@@ -11,9 +11,12 @@ user's display.
 
 ## Build and test
 
+The apps are written in TypeScript, and are built and checked from
+WireOS, which brings ViewWire and Bun:
+
 ```sh
-cargo build
-./scripts/check.sh
+./scripts/make-world.sh --local    # in wireos
+./scripts/check-world.sh
 ```
 
 An app is not run by hand: it speaks the ViewWire protocol on its standard
