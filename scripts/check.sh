@@ -25,12 +25,15 @@ else
     echo "skipped: install it with cargo install --locked cargo-deny"
 fi
 echo "==> TypeScript"
-if command -v bun >/dev/null; then
-    for app in calculator; do
+. scripts/typescript.sh
+if [ -n "${VIEWWIRE_DIR:-}" ] && command -v bun >/dev/null; then
+    link_viewwire --testing
+    for app in $typescript_apps; do
         (
             cd "$app"
             # Exactly what bun.lock names, without running any package's
-            # install script.
+            # install script: only what checks the app, nothing it runs
+            # with.
             bun install --frozen-lockfile --ignore-scripts --silent
             bun fmt --check src test
             bun lint src test
@@ -40,9 +43,9 @@ if command -v bun >/dev/null; then
         )
     done
 elif [ -n "${CI:-}" ]; then
-    echo "bun is not installed" >&2
+    echo "the apps in TypeScript need VIEWWIRE_DIR and bun" >&2
     exit 1
 else
-    echo "skipped: install Bun, or run WireOS's scripts/check-world.sh, which brings it"
+    echo "skipped: run scripts/check-world.sh in wireos, which sets VIEWWIRE_DIR and brings Bun"
 fi
 echo "All checks passed."
