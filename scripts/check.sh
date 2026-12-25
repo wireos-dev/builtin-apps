@@ -24,4 +24,25 @@ elif [ -n "${CI:-}" ]; then
 else
     echo "skipped: install it with cargo install --locked cargo-deny"
 fi
+echo "==> TypeScript"
+if command -v bun >/dev/null; then
+    for app in calculator; do
+        (
+            cd "$app"
+            # Exactly what bun.lock names, without running any package's
+            # install script.
+            bun install --frozen-lockfile --ignore-scripts --silent
+            bun fmt --check src test
+            bun lint src test
+            bun run tsc
+            bun test
+            bun audit
+        )
+    done
+elif [ -n "${CI:-}" ]; then
+    echo "bun is not installed" >&2
+    exit 1
+else
+    echo "skipped: install Bun, or run WireOS's scripts/check-world.sh, which brings it"
+fi
 echo "All checks passed."
