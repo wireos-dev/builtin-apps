@@ -1,5 +1,7 @@
 # Built-in apps
 
+[繁體中文](docs/translations/zh-TW/README.md) · [简体中文](docs/translations/zh-CN/README.md)
+
 The apps that come with [WireOS](https://github.com/wireos-dev/wireos).
 Each is a [ViewWire](https://github.com/wireos-dev/viewwire) app that runs
 as a process of its own: the WireOS launcher starts it and shows it on the
