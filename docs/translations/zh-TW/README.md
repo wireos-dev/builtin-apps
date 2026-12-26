@@ -1,0 +1,30 @@
+# 內建 app
+
+[English](../../../README.md) · [简体中文](../zh-CN/README.md)
+
+> 本文譯自英文版 README（commit `edcf2f0`）。內容以英文版為準，譯文可能落後於英文版。
+
+隨 [WireOS](https://github.com/wireos-dev/wireos) 一起提供的 app。每一個都是
+[ViewWire](https://github.com/wireos-dev/viewwire) app，各自以獨立的行程（process）
+執行：由 WireOS 的 launcher（啟動器）啟動它，並把它顯示在使用者的顯示端（display）上。
+
+| App | 說明 |
+|---|---|
+| [`calculator`](../../../calculator) | 計算機 |
+
+## 建置與測試
+
+這些 app 以 TypeScript 撰寫，並由 WireOS 來建置和檢查，ViewWire 和 Bun 也由 WireOS
+一併帶來：
+
+```sh
+./scripts/make-world.sh --local    # 在 wireos 裡
+./scripts/check-world.sh
+```
+
+App 不是用手動方式執行的：它在自己的標準輸入上講 ViewWire 協定，而這個標準輸入是
+它的宿主（host）以 Unix domain socket 的形式交給它的。想看這些 app，請執行 WireOS。
+
+## 授權
+
+[MIT](../../../LICENSE)
