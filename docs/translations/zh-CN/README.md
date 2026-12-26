@@ -2,11 +2,11 @@
 
 [English](../../../README.md) · [繁體中文](../zh-TW/README.md)
 
-> 本文译自英文版 README（commit `edcf2f0`）。内容以英文版为准，译文可能落后于英文版。
+> 本文译自英文版 README。内容以英文版为准，译文可能落后于英文版。
 
 随 [WireOS](https://github.com/wireos-dev/wireos) 一起提供的 app。每一个都是
 [ViewWire](https://github.com/wireos-dev/viewwire) app，各自作为独立的进程运行：
-由 WireOS 的 launcher（启动器）启动它，并把它显示在用户的显示端（display）上。
+由 WireOS 的 launcher service（启动器服务）启动它，并把它显示在用户的显示端（display）上。
 
 | App | 说明 |
 |---|---|
@@ -23,7 +23,7 @@
 ```
 
 App 不是手动运行的：它在自己的标准输入上使用 ViewWire 协议通信，而这个标准输入是
-它的宿主（host）以 Unix 域套接字（Unix domain socket）的形式交给它的。想看这些
+launcher service 以 Unix 域套接字（Unix domain socket）的形式交给它的。想看这些
 app，请运行 WireOS。
 
 ## 许可证
