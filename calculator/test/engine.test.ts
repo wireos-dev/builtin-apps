@@ -78,6 +78,16 @@ test("rounds to readout width", () => {
   expect(run("1/3*3=")).toBe("1");
 });
 
+test("an exact tie at the last digit rounds away from zero", () => {
+  // Each result is a binary fraction, so the digit after the last one
+  // shown is exactly 5: a pocket calculator rounds it up, where
+  // rounding to even would give 0.00195312, 100000000, and 10000000.2.
+  expect(run("1/512=")).toBe("0.00195313");
+  expect(run("200000001/2=")).toBe("100000001");
+  expect(run("40000001/4=")).toBe("10000000.3");
+  expect(run("0-1/512=")).toBe("-0.00195313");
+});
+
 test("negates", () => {
   expect(run("5n")).toBe("-5");
   expect(run("5nn")).toBe("5");

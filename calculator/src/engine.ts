@@ -217,6 +217,9 @@ export function formatNumber(value: number): string | undefined {
   if (integerDigits > MAX_DIGITS) {
     return undefined;
   }
+  // `toFixed` rounds an exact tie at the last digit away from zero, as
+  // a pocket calculator does: 0.001953125 is shown as 0.00195313. That
+  // is meant, and tests pin it; it is not rounding to even.
   let text = value.toFixed(MAX_DIGITS - integerDigits);
   if (text.includes(".")) {
     text = text.replace(/0+$/, "").replace(/\.$/, "");
