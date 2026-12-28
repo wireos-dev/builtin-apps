@@ -13,6 +13,7 @@
 | [`calculator`](../../../calculator) | 計算機 |
 | [`calendar`](../../../calendar) | 行事曆：月檢視、以小時排列的日檢視，以及依使用者時區顯示的事件 |
 | [`reminders`](../../../reminders) | 提醒事項：單一清單，以核取方塊完成；可設定到期日或時間，鬧鐘響起時顯示提示 |
+| [`notes`](../../../notes) | 備忘錄：放在巢狀資料夾中，以格式化文字（rich text）撰寫、以 Markdown 儲存，可從工具列或系統選單（system menu）設定格式 |
 
 ## 建置與測試
 
@@ -23,6 +24,9 @@
 ./scripts/make-world.sh --local    # 在 wireos 裡
 ./scripts/check-world.sh
 ```
+
+與系統溝通的 app（例如備忘錄需要系統選單），也會用到 WireOS 的套件；腳本透過
+`WIREOS_DIR` 找到它，wireos 的腳本會設定這個變數。
 
 App 不是用手動方式執行的：它在自己的標準輸入上講 ViewWire 協定，而這個標準輸入是
 launcher service 以 Unix domain socket 的形式交給它的。想看這些 app，請執行 WireOS。

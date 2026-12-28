@@ -12,6 +12,7 @@ user's display.
 | [`calculator`](calculator) | A calculator |
 | [`calendar`](calendar) | A calendar: a month of days, a day of hours, and events in the user's time zone |
 | [`reminders`](reminders) | One list of reminders, each completed with a check box, optionally due on a day or at a time, with an alert when its alarm goes off |
+| [`notes`](notes) | Notes in nested folders, written as rich text and kept as Markdown, formatted from a toolbar or the system menu |
 
 ## Build and test
 
@@ -22,6 +23,10 @@ WireOS, which provides ViewWire and Bun:
 ./scripts/make-world.sh --local    # in wireos
 ./scripts/check-world.sh
 ```
+
+An app that talks to the system, as the notes do for the system menu,
+also uses WireOS's package, which the scripts reach through
+`WIREOS_DIR`, as the scripts of wireos set it.
 
 An app is not run by hand: it speaks the ViewWire protocol on its standard
 input, which the launcher service passes to it as a Unix domain socket. To see the

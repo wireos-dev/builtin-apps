@@ -1,0 +1,737 @@
+// The notes' screen: the folders at the left, the notes of the folder in
+// the middle, and the note at the right, edited as rich text by the
+// display, with its commands in a toolbar and in the system menu.
+
+import {
+  type App,
+  type Capabilities,
+  type Commands,
+  type EditCommand,
+  FieldId,
+  type Font,
+  HorizontalAlignment,
+  Insets,
+  type View,
+  type ViewportSize,
+  hex,
+  rgba,
+  unreachable,
+} from "viewwire";
+import { views } from "viewwire/jsx";
+import type { MenuArea, MenuEntry } from "wireos";
+import { civilAt, dateAt, sameDate } from "../../shared/src/dates.ts";
+import { STEP } from "../../shared/src/stepper.tsx";
+import {
+  type Region,
+  formatDay,
+  formatTime,
+  regionOf,
+} from "../../shared/src/region.ts";
+import { Tap } from "../../shared/src/tap.ts";
+import {
+  type Folder,
+  type NoteSummary,
+  type Notes,
+  NotesError,
+  headline,
+} from "./notes.ts";
+
+export type Msg =
+  | { readonly kind: "selectFolder"; readonly id: string }
+  | { readonly kind: "toggleFolder"; readonly id: string }
+  | { readonly kind: "folderSheet"; readonly mode: FolderSheet["mode"] }
+  | { readonly kind: "folderName"; readonly text: string }
+  | { readonly kind: "inside"; readonly on: boolean }
+  | { readonly kind: "saveFolder" }
+  | { readonly kind: "cancel" }
+  | { readonly kind: "selectNote"; readonly id: string }
+  | { readonly kind: "newNote" }
+  | { readonly kind: "deleteNote" }
+  | { readonly kind: "edited"; readonly text: string }
+  | { readonly kind: "command"; readonly command: EditCommand }
+  | { readonly kind: "search"; readonly text: string }
+  | { readonly kind: "picked"; readonly id: string }
+  | { readonly kind: "back" }
+  | { readonly kind: "ignore" }
+  | { readonly kind: "changed" };
+
+/** What the sheet over the folders does. */
+interface FolderSheet {
+  readonly mode: "new" | "rename" | "delete";
+  readonly name: string;
+  /** Whether a new folder goes in the folder selected. */
+  readonly inside: boolean;
+  readonly error: string | undefined;
+}
+
+const { Button, Column, Label, Row, Scroll, Stack, TextField, Toggle, Widget } =
+  views<Msg>();
+
+const WHITE = hex(0xffffff);
+const TEXT = hex(0x1c1c1e);
+const SECONDARY = hex(0x8e8e93);
+const SEPARATOR = hex(0xe5e5ea);
+const SIDEBAR = hex(0xf7f7f9);
+const SELECTED = hex(0xfff0b3);
+const ACCENT = hex(0xd9a400);
+const RED = hex(0xff3b30);
+const FIELD = hex(0xeeeef2);
+const TOOL = { ...STEP, text: TEXT };
+const ACTION = { ...STEP, text: ACCENT };
+const DANGER = { ...STEP, text: RED };
+const TOGGLE = { off: hex(0xe5e5ea), on: hex(0x34c759), knob: WHITE };
+
+const HEADING_FONT: Font = { size: 20, weight: 700 };
+const ROW_FONT: Font = { size: 15 };
+const SMALL_FONT: Font = { size: 12 };
+
+const FILL = { width: "fill", height: "fill" } as const;
+const FILL_WIDTH = { width: "fill", height: "fit" } as const;
+const FOLDERS_WIDTH = 220;
+const LIST_WIDTH = 260;
+/** Narrower than this, one pane is shown at a time. */
+export const NARROW = 720;
+/** What a new note starts as: an empty title. */
+const NEW_NOTE = "# ";
+
+/** The editing commands, as the toolbar and the system menu show them. */
+const FORMAT: readonly [EditCommand, string, string][] = [
+  ["title", "Title", "Title"],
+  ["heading", "Heading", "Heading"],
+  ["subheading", "Subheading", "Sub"],
+  ["body", "Body", "Body"],
+  ["monospaced", "Monospaced", "Mono"],
+];
+const STYLE: readonly [EditCommand, string, string][] = [
+  ["bold", "Bold", "B"],
+  ["italic", "Italic", "I"],
+  ["underline", "Underline", "U"],
+  ["strikethrough", "Strikethrough", "S"],
+];
+const LISTS: readonly [EditCommand, string, string][] = [
+  ["bulletedList", "Bulleted List", "•"],
+  ["dashedList", "Dashed List", "–"],
+  ["numberedList", "Numbered List", "1."],
+  ["checklist", "Checklist", "☐"],
+  ["outdent", "Outdent", "⇤"],
+  ["indent", "Indent", "⇥"],
+];
+const EDIT: readonly [EditCommand, string, string][] = [
+  ["undo", "Undo", "↶"],
+  ["redo", "Redo", "↷"],
+];
+const COMMANDS = [...FORMAT, ...STYLE, ...LISTS, ...EDIT];
+
+const items = (commands: readonly [EditCommand, string, string][]) =>
+  commands.map(([id, label]) => ({ id, label }));
+
+/** The system menu the app sets. */
+export const SYSTEM_MENU: readonly MenuEntry[] = [
+  {
+    label: "Note",
+    items: [
+      { id: "note.new", label: "New Note" },
+      { id: "note.delete", label: "Delete Note" },
+      { id: "folder.new", label: "New Folder" },
+    ],
+  },
+  { label: "Format", items: items(FORMAT) },
+  { label: "Style", items: items(STYLE) },
+  { label: "Lists", items: items(LISTS) },
+  { label: "Edit", items: items(EDIT) },
+];
+
+export interface NotesAppOptions {
+  readonly now?: () => number;
+  /** The system menu, if the app has one. */
+  readonly menu?: MenuArea;
+}
+
+/** The notes' screen over `notes`. */
+export class NotesApp implements App<Msg> {
+  private readonly now: () => number;
+  private readonly menu: MenuArea | undefined;
+  private region: Region = regionOf();
+  private width = 800;
+  private folderId: string;
+  private noteId: string | undefined;
+  private collapsed = new Set<string>();
+  private query = "";
+  private sheet: FolderSheet | undefined;
+  /** Which pane a narrow screen shows. */
+  private pane: "folders" | "notes" | "editor" = "notes";
+  readonly editor = FieldId.create();
+  readonly folderField = FieldId.create();
+
+  constructor(
+    readonly notes: Notes,
+    options: NotesAppOptions = {},
+  ) {
+    this.now = options.now ?? Date.now;
+    this.menu = options.menu;
+    this.folderId = notes.folders()[0]?.id ?? "";
+    this.noteId = notes.listNotes(this.folderId)[0]?.id;
+  }
+
+  connect(send: (message: Msg) => void): void {
+    this.notes.onChange(() => send({ kind: "changed" }));
+    if (this.menu !== undefined) {
+      this.menu.onPicked((id) => send({ kind: "picked", id }));
+      this.menu.set(SYSTEM_MENU).catch((error: unknown) => {
+        console.error(`notes: the system menu: ${String(error)}`);
+      });
+    }
+  }
+
+  capabilitiesChanged(capabilities: Capabilities): void {
+    this.region = regionOf(capabilities.region);
+  }
+
+  viewportChanged(viewport: ViewportSize): void {
+    this.width = viewport[0];
+  }
+
+  update(message: Msg, commands: Commands<Msg>): void {
+    switch (message.kind) {
+      case "selectFolder":
+        this.leaveNote();
+        this.folderId = message.id;
+        this.query = "";
+        this.noteId = this.notes.listNotes(message.id)[0]?.id;
+        this.pane = "notes";
+        break;
+      case "toggleFolder":
+        if (!this.collapsed.delete(message.id)) {
+          this.collapsed.add(message.id);
+        }
+        break;
+      case "folderSheet":
+        this.openSheet(message.mode, commands);
+        break;
+      case "folderName":
+        if (this.sheet !== undefined) {
+          this.sheet = { ...this.sheet, name: message.text, error: undefined };
+        }
+        break;
+      case "inside":
+        if (this.sheet !== undefined) {
+          this.sheet = { ...this.sheet, inside: message.on };
+        }
+        break;
+      case "saveFolder":
+        this.saveFolder();
+        break;
+      case "cancel":
+        this.sheet = undefined;
+        break;
+      case "selectNote":
+        if (message.id !== this.noteId) {
+          this.leaveNote();
+        }
+        this.noteId = message.id;
+        this.pane = "editor";
+        break;
+      case "newNote":
+        this.newNote(commands);
+        break;
+      case "deleteNote":
+        if (this.noteId !== undefined) {
+          this.notes.deleteNote(this.noteId);
+          this.noteId = this.notes.listNotes(this.folderId)[0]?.id;
+        }
+        break;
+      case "edited":
+        if (
+          this.noteId !== undefined &&
+          this.notes.getNote(this.noteId) !== undefined
+        ) {
+          this.notes.updateNote(this.noteId, message.text);
+        }
+        break;
+      case "command":
+        if (this.noteId !== undefined) {
+          commands.editField(this.editor, message.command);
+        }
+        break;
+      case "search":
+        this.query = message.text;
+        break;
+      case "picked":
+        this.picked(message.id, commands);
+        break;
+      case "back":
+        this.pane = this.pane === "editor" ? "notes" : "folders";
+        break;
+      case "ignore":
+        break;
+      case "changed":
+        // What an agent deleted is not shown.
+        if (
+          this.notes.folders().every((folder) => folder.id !== this.folderId)
+        ) {
+          this.folderId = this.notes.folders()[0]?.id ?? "";
+        }
+        if (
+          this.noteId !== undefined &&
+          this.notes.getNote(this.noteId) === undefined
+        ) {
+          this.noteId = undefined;
+        }
+        break;
+      default:
+        unreachable(message);
+    }
+  }
+
+  private picked(id: string, commands: Commands<Msg>): void {
+    if (id === "note.new") {
+      this.newNote(commands);
+    } else if (id === "note.delete") {
+      this.update({ kind: "deleteNote" }, commands);
+    } else if (id === "folder.new") {
+      this.openSheet("new", commands);
+    } else {
+      const command = COMMANDS.find(([name]) => name === id)?.[0];
+      if (command !== undefined) {
+        this.update({ kind: "command", command }, commands);
+      }
+    }
+  }
+
+  /** Deletes the note being left if nothing was written in it, as a note
+   * that was made and left empty. */
+  private leaveNote(): void {
+    const note =
+      this.noteId === undefined ? undefined : this.notes.getNote(this.noteId);
+    if (note !== undefined && headline(note.markdown)[0] === "") {
+      this.notes.deleteNote(note.id);
+    }
+  }
+
+  private newNote(commands: Commands<Msg>): void {
+    this.leaveNote();
+    this.query = "";
+    this.noteId = this.notes.createNote(this.folderId, NEW_NOTE).id;
+    this.pane = "editor";
+    commands.focusField(this.editor);
+  }
+
+  private openSheet(mode: FolderSheet["mode"], commands: Commands<Msg>): void {
+    const folder = this.notes.folders().find((one) => one.id === this.folderId);
+    const name = mode === "new" ? "" : (folder?.name ?? "");
+    this.sheet = { mode, name, inside: false, error: undefined };
+    if (mode !== "delete") {
+      commands.focusField(this.folderField);
+    }
+  }
+
+  private saveFolder(): void {
+    const sheet = this.sheet;
+    if (sheet === undefined) {
+      return;
+    }
+    try {
+      if (sheet.mode === "new") {
+        const inside =
+          sheet.inside &&
+          this.notes.folders().some((one) => one.id === this.folderId);
+        const parent = inside ? this.folderId : null;
+        this.leaveNote();
+        this.folderId = this.notes.createFolder(sheet.name, parent).id;
+        this.collapsed.delete(parent ?? "");
+        this.noteId = undefined;
+      } else if (sheet.mode === "rename") {
+        this.notes.renameFolder(this.folderId, sheet.name);
+      } else {
+        this.notes.deleteFolder(this.folderId);
+        this.folderId = this.notes.folders()[0]?.id ?? "";
+        this.noteId = this.notes.listNotes(this.folderId)[0]?.id;
+      }
+      this.sheet = undefined;
+    } catch (error) {
+      if (!(error instanceof NotesError)) {
+        throw error;
+      }
+      this.sheet = { ...sheet, error: error.message };
+    }
+  }
+
+  view(): View<Msg> {
+    const narrow = this.width < NARROW;
+    const panes = narrow
+      ? [
+          this.pane === "folders"
+            ? this.foldersPane(true)
+            : this.pane === "notes"
+              ? this.listPane(true)
+              : this.editorPane(true),
+        ]
+      : [this.foldersPane(false), this.listPane(false), this.editorPane(false)];
+    return (
+      <Stack sizing={FILL} style={{ backgroundColor: WHITE }}>
+        <Row sizing={FILL} gap={1} style={{ backgroundColor: SEPARATOR }}>
+          {panes}
+        </Row>
+        {this.sheet !== undefined && this.folderSheet(this.sheet)}
+      </Stack>
+    );
+  }
+
+  private foldersPane(narrow: boolean): View<Msg> {
+    const folders = this.notes.folders();
+    const depth = new Map<string, number>();
+    const hidden = new Set<string>();
+    const rows: View<Msg>[] = [];
+    for (const folder of folders) {
+      const parent = folder.parentId;
+      const level = parent === null ? 0 : (depth.get(parent) ?? 0) + 1;
+      depth.set(folder.id, level);
+      if (
+        parent !== null &&
+        (hidden.has(parent) || this.collapsed.has(parent))
+      ) {
+        hidden.add(folder.id);
+        continue;
+      }
+      const children = folders.some((one) => one.parentId === folder.id);
+      rows.push(this.folderRow(folder, level, children));
+    }
+    const selected = folders.some((one) => one.id === this.folderId);
+    return (
+      <Column
+        sizing={{ width: narrow ? "fill" : FOLDERS_WIDTH, height: "fill" }}
+        gap={8}
+        padding={Insets.all(12)}
+        style={{ backgroundColor: SIDEBAR }}
+      >
+        <Label font={HEADING_FONT} color={TEXT}>
+          Folders
+        </Label>
+        <Scroll sizing={FILL}>
+          <Column sizing={FILL_WIDTH} gap={2}>
+            {rows}
+          </Column>
+        </Scroll>
+        <Button colors={ACTION} onTap={{ kind: "folderSheet", mode: "new" }}>
+          New Folder
+        </Button>
+        {selected && (
+          <Row gap={6} sizing={FILL_WIDTH}>
+            <Button
+              colors={TOOL}
+              onTap={{ kind: "folderSheet", mode: "rename" }}
+            >
+              Rename
+            </Button>
+            <Button
+              colors={DANGER}
+              onTap={{ kind: "folderSheet", mode: "delete" }}
+            >
+              Delete
+            </Button>
+          </Row>
+        )}
+      </Column>
+    );
+  }
+
+  private folderRow(
+    folder: Folder,
+    level: number,
+    children: boolean,
+  ): View<Msg> {
+    const selected = folder.id === this.folderId;
+    const arrow = this.collapsed.has(folder.id) ? "▸" : "▾";
+    return (
+      <Row
+        sizing={FILL_WIDTH}
+        vertical="center"
+        padding={{ left: 4 + level * 16, top: 0, right: 0, bottom: 0 }}
+        style={{
+          backgroundColor: selected ? SELECTED : SIDEBAR,
+          cornerRadius: 6,
+        }}
+      >
+        <Widget
+          widget={
+            new Tap<Msg>(
+              { kind: "toggleFolder", id: folder.id },
+              { horizontal: "center", vertical: "center" },
+            )
+          }
+          sizing={{ width: 18, height: 30 }}
+        >
+          <Label font={SMALL_FONT} color={SECONDARY}>
+            {children ? arrow : ""}
+          </Label>
+        </Widget>
+        <Widget
+          widget={
+            new Tap<Msg>(
+              { kind: "selectFolder", id: folder.id },
+              { padding: { left: 2, top: 6, right: 8, bottom: 6 } },
+            )
+          }
+          sizing={FILL_WIDTH}
+        >
+          <Row sizing={FILL_WIDTH} gap={6}>
+            <Label font={ROW_FONT} color={TEXT} sizing={FILL_WIDTH}>
+              {folder.name}
+            </Label>
+            <Label font={ROW_FONT} color={SECONDARY}>
+              {String(folder.noteCount)}
+            </Label>
+          </Row>
+        </Widget>
+      </Row>
+    );
+  }
+
+  private listPane(narrow: boolean): View<Msg> {
+    const folder = this.notes.folders().find((one) => one.id === this.folderId);
+    const list =
+      this.query.trim() === ""
+        ? this.notes.listNotes(this.folderId)
+        : this.notes.search(this.query);
+    return (
+      <Column
+        sizing={{ width: narrow ? "fill" : LIST_WIDTH, height: "fill" }}
+        gap={8}
+        padding={Insets.all(12)}
+        style={{ backgroundColor: WHITE }}
+      >
+        <Row gap={6} vertical="center" sizing={FILL_WIDTH}>
+          {narrow && (
+            <Button colors={ACTION} onTap={{ kind: "back" }}>
+              ‹ Folders
+            </Button>
+          )}
+          <Label font={HEADING_FONT} color={TEXT} sizing={FILL_WIDTH}>
+            {folder?.name ?? ""}
+          </Label>
+          <Button colors={ACTION} onTap={{ kind: "newNote" }}>
+            New Note
+          </Button>
+        </Row>
+        <TextField
+          text={this.query}
+          purpose="search"
+          placeholder="Search"
+          font={ROW_FONT}
+          color={TEXT}
+          onChange={(text) => ({ kind: "search", text })}
+          sizing={FILL_WIDTH}
+          style={{ backgroundColor: FIELD, cornerRadius: 8 }}
+        />
+        {list.length === 0 ? (
+          <Label font={ROW_FONT} color={SECONDARY}>
+            No Notes
+          </Label>
+        ) : (
+          <Scroll sizing={FILL}>
+            <Column sizing={FILL_WIDTH} gap={2}>
+              {list.map((note) => this.noteRow(note))}
+            </Column>
+          </Scroll>
+        )}
+      </Column>
+    );
+  }
+
+  private noteRow(note: NoteSummary): View<Msg> {
+    const selected = note.id === this.noteId;
+    const updated = civilAt(note.updated, this.region.timeZone);
+    const today = dateAt(this.now(), this.region.timeZone);
+    const when = sameDate(updated.date, today)
+      ? formatTime(updated.time, this.region)
+      : formatDay(updated.date, this.region, {
+          year: "2-digit",
+          month: "numeric",
+          day: "numeric",
+        });
+    return (
+      <Widget
+        widget={
+          new Tap<Msg>(
+            { kind: "selectNote", id: note.id },
+            { padding: Insets.all(8) },
+          )
+        }
+        sizing={FILL_WIDTH}
+        style={{
+          backgroundColor: selected ? SELECTED : WHITE,
+          cornerRadius: 8,
+          clipsChildren: true,
+        }}
+      >
+        <Column gap={2} sizing={FILL_WIDTH} horizontal="start">
+          <Label font={{ ...ROW_FONT, weight: 600 }} color={TEXT}>
+            {note.title === "" ? "New Note" : note.title}
+          </Label>
+          <Row gap={8}>
+            <Label font={SMALL_FONT} color={TEXT}>
+              {when}
+            </Label>
+            <Label font={SMALL_FONT} color={SECONDARY}>
+              {note.preview === "" ? "No additional text" : note.preview}
+            </Label>
+          </Row>
+        </Column>
+      </Widget>
+    );
+  }
+
+  private editorPane(narrow: boolean): View<Msg> {
+    const note =
+      this.noteId === undefined ? undefined : this.notes.getNote(this.noteId);
+    const tool = ([command, label, short]: [EditCommand, string, string]) => (
+      <Button
+        colors={TOOL}
+        font={
+          command === "bold"
+            ? { weight: 700 }
+            : command === "italic"
+              ? { italic: true }
+              : {}
+        }
+        onTap={{ kind: "command", command }}
+      >
+        {short === "" ? label : short}
+      </Button>
+    );
+    return (
+      <Column
+        sizing={FILL}
+        gap={8}
+        padding={Insets.all(12)}
+        style={{ backgroundColor: WHITE }}
+      >
+        <Row gap={6} vertical="center" sizing={FILL_WIDTH}>
+          {narrow && (
+            <Button colors={ACTION} onTap={{ kind: "back" }}>
+              ‹ Notes
+            </Button>
+          )}
+          <Row gap={4} vertical="center" sizing={FILL_WIDTH}>
+            {[...FORMAT, ...EDIT].map(tool)}
+          </Row>
+        </Row>
+        <Row gap={4} vertical="center" sizing={FILL_WIDTH}>
+          {[...STYLE, ...LISTS].map(tool)}
+          <Column sizing={FILL_WIDTH} />
+          {note !== undefined && (
+            <Button colors={DANGER} onTap={{ kind: "deleteNote" }}>
+              Delete
+            </Button>
+          )}
+        </Row>
+        {note === undefined ? (
+          <Label font={ROW_FONT} color={SECONDARY}>
+            No Note
+          </Label>
+        ) : (
+          <TextField
+            id={this.editor}
+            kind="rich"
+            text={note.markdown}
+            font={{ size: 16 }}
+            color={TEXT}
+            padding={{ x: 4, y: 4 }}
+            onChange={(text) => ({ kind: "edited", text })}
+            sizing={FILL}
+          />
+        )}
+      </Column>
+    );
+  }
+
+  private folderSheet(sheet: FolderSheet): View<Msg> {
+    const width = Math.min(360, this.width - 24);
+    const folder = this.notes.folders().find((one) => one.id === this.folderId);
+    const title =
+      sheet.mode === "new"
+        ? "New Folder"
+        : sheet.mode === "rename"
+          ? "Rename Folder"
+          : "Delete Folder";
+    return (
+      <Widget
+        widget={
+          new Tap<Msg>(
+            { kind: "cancel" },
+            { horizontal: "center", vertical: "center" },
+          )
+        }
+        sizing={FILL}
+        style={{ backgroundColor: rgba(0, 0, 0, 0.3) }}
+      >
+        <Widget
+          widget={new Tap<Msg>({ kind: "ignore" }, { padding: Insets.all(16) })}
+          sizing={{ width, height: "fit" }}
+          style={{ backgroundColor: WHITE, cornerRadius: 14 }}
+        >
+          <Column gap={14} sizing={FILL_WIDTH}>
+            <Label
+              font={{ size: 17, weight: 600 }}
+              color={TEXT}
+              alignment={HorizontalAlignment.CENTER}
+              sizing={FILL_WIDTH}
+            >
+              {title}
+            </Label>
+            {sheet.mode === "delete" ? (
+              <Label font={ROW_FONT} color={TEXT}>
+                {`“${folder?.name ?? ""}” and the notes and folders in it will be deleted.`}
+              </Label>
+            ) : (
+              <TextField
+                id={this.folderField}
+                text={sheet.name}
+                placeholder="Name"
+                font={{ size: 17 }}
+                color={TEXT}
+                onChange={(text) => ({ kind: "folderName", text })}
+                onSubmit={() => ({ kind: "saveFolder" })}
+                sizing={FILL_WIDTH}
+                style={{ backgroundColor: FIELD, cornerRadius: 8 }}
+              />
+            )}
+            {sheet.mode === "new" && folder !== undefined && (
+              <Widget
+                widget={new Tap<Msg>({ kind: "inside", on: !sheet.inside })}
+                sizing={FILL_WIDTH}
+              >
+                <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
+                  <Label font={ROW_FONT} color={TEXT} sizing={FILL_WIDTH}>
+                    {`Inside “${folder.name}”`}
+                  </Label>
+                  <Toggle
+                    on={sheet.inside}
+                    colors={TOGGLE}
+                    onChange={(on) => ({ kind: "inside", on })}
+                  />
+                </Row>
+              </Widget>
+            )}
+            {sheet.error !== undefined && (
+              <Label font={SMALL_FONT} color={RED}>
+                {sheet.error}
+              </Label>
+            )}
+            <Row gap={8} horizontal="end" sizing={FILL_WIDTH}>
+              <Button colors={TOOL} onTap={{ kind: "cancel" }}>
+                Cancel
+              </Button>
+              <Button
+                colors={sheet.mode === "delete" ? DANGER : ACTION}
+                onTap={{ kind: "saveFolder" }}
+              >
+                {sheet.mode === "delete" ? "Delete" : "Save"}
+              </Button>
+            </Row>
+          </Column>
+        </Widget>
+      </Widget>
+    );
+  }
+}

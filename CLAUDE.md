@@ -21,6 +21,14 @@ first the calculator. Apps that only show what ViewWire can do belong in
   `scripts/typescript.sh` makes to the `ts` directory of the ViewWire in
   `VIEWWIRE_DIR`. The packages in an app's `package.json` only check it:
   the compiler and Bun's types. Do not add a package an app runs with.
+  An app that talks to the system also uses WireOS's package, `wireos`,
+  through `node_modules/wireos`, linked to the `ts` directory of the
+  wireos checkout in `WIREOS_DIR`; such apps are listed in
+  `wireos_apps` in `scripts/typescript.sh`.
+- `shared/` is what the apps share, checked as they are but no program:
+  the apps import its modules by path. A module of an app's domain,
+  apart from its screen, imports neither `viewwire` nor `wireos`, so
+  that an MCP server can use it.
 - This repository does not decide which ViewWire its apps run with. The
   `wireos` repository builds the system from the commits its `world.lock`
   names: one of this repository and one of ViewWire, which every app is
