@@ -9,8 +9,14 @@
 # The apps in TypeScript: each a directory with a package.json.
 typescript_apps="calculator"
 
-# Makes ViewWire's library ready and links every app to it. With
-# --testing, what the apps' tests need of it is built too.
+# What the apps share, which is checked as they are but is no program:
+# they import its modules by their path.
+typescript_libraries="shared"
+
+typescript_packages="$typescript_apps $typescript_libraries"
+
+# Makes ViewWire's library ready and links every package to it. With
+# --testing, what the tests need of it is built too.
 link_viewwire() {
     if [ -z "${VIEWWIRE_DIR:-}" ]; then
         echo "set VIEWWIRE_DIR to a checkout of ViewWire, or use the scripts of wireos" >&2
@@ -22,8 +28,8 @@ link_viewwire() {
     fi
     viewwire_ts=$(cd "$VIEWWIRE_DIR/ts" && pwd)
     "$viewwire_ts/scripts/prepare.sh" "$@"
-    for app in $typescript_apps; do
-        mkdir -p "$app/node_modules"
-        ln -sfn "$viewwire_ts" "$app/node_modules/viewwire"
+    for package in $typescript_packages; do
+        mkdir -p "$package/node_modules"
+        ln -sfn "$viewwire_ts" "$package/node_modules/viewwire"
     done
 }

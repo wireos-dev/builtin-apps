@@ -14,7 +14,7 @@ fi
 . scripts/typescript.sh
 # The only line of an app's package.json that starts with "version" is
 # its own.
-for app in $typescript_apps; do
+for app in $typescript_packages; do
     sed "s/^  \"version\": \".*\",\$/  \"version\": \"$1\",/" "$app/package.json" \
         > "$app/package.json.new"
     mv "$app/package.json.new" "$app/package.json"

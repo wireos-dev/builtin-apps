@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 . scripts/typescript.sh
 
 link_viewwire --testing
-for app in $typescript_apps; do
+for app in $typescript_packages; do
     echo "==> $app"
     (
         cd "$app"
