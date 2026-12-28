@@ -11,6 +11,7 @@ user's display.
 |---|---|
 | [`calculator`](calculator) | A calculator |
 | [`calendar`](calendar) | A calendar: a month of days, a day of hours, and events in the user's time zone |
+| [`reminders`](reminders) | One list of reminders, each completed with a check box, optionally due on a day or at a time, with an alert when its alarm goes off |
 
 ## Build and test
 

@@ -7,7 +7,7 @@
 # build and check the whole system with one ViewWire.
 
 # The apps in TypeScript: each a directory with a package.json.
-typescript_apps="calculator calendar"
+typescript_apps="calculator calendar reminders"
 
 # What the apps share, which is checked as they are but is no program:
 # they import its modules by their path.
