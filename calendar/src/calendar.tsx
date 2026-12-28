@@ -1,0 +1,876 @@
+// The calendar's screen: a month of days, a day of hours, and the sheet
+// an event is made and changed in.
+
+import {
+  type App,
+  type Capabilities,
+  type Commands,
+  FieldId,
+  type Font,
+  HorizontalAlignment,
+  Insets,
+  ScrollId,
+  type View,
+  type ViewportSize,
+  hex,
+  rgba,
+  unreachable,
+} from "viewwire";
+import { views } from "viewwire/jsx";
+import {
+  type CivilDate,
+  type CivilTime,
+  type DateString,
+  addDays,
+  addMonths,
+  civilAt,
+  dateAt,
+  daysBetween,
+  formatDate,
+  instantOf,
+  parseDate,
+  sameDate,
+  startOfDay,
+  startOfWeek,
+} from "../../shared/src/dates.ts";
+import {
+  type Region,
+  formatDay,
+  formatTime,
+  regionOf,
+  weekdayNames,
+} from "../../shared/src/region.ts";
+import { STEP, Stepper } from "../../shared/src/stepper.tsx";
+import { Tap } from "../../shared/src/tap.ts";
+import {
+  type Calendar,
+  CalendarError,
+  type CalendarEvent,
+  type EventTime,
+} from "./events.ts";
+
+export type Msg =
+  | { readonly kind: "previous" }
+  | { readonly kind: "next" }
+  | { readonly kind: "today" }
+  | { readonly kind: "openDay"; readonly date: DateString }
+  | { readonly kind: "showMonth" }
+  | { readonly kind: "newEvent"; readonly hour?: number }
+  | { readonly kind: "editEvent"; readonly id: string }
+  | { readonly kind: "title"; readonly text: string }
+  | { readonly kind: "allDay"; readonly on: boolean }
+  | { readonly kind: "shiftDay"; readonly end: boolean; readonly days: number }
+  | {
+      readonly kind: "shiftTime";
+      readonly end: boolean;
+      readonly minutes: number;
+    }
+  | { readonly kind: "save" }
+  | { readonly kind: "cancel" }
+  | { readonly kind: "delete" }
+  | { readonly kind: "ignore" }
+  | { readonly kind: "changed" };
+
+const { Button, Column, Label, Row, Scroll, Stack, TextField, Toggle, Widget } =
+  views<Msg>();
+
+const WHITE = hex(0xffffff);
+const TEXT = hex(0x1c1c1e);
+const SECONDARY = hex(0x8e8e93);
+const SEPARATOR = hex(0xe5e5ea);
+const RED = hex(0xff3b30);
+const EVENT_BACKGROUND = hex(0xdce9ff);
+const EVENT_TEXT = hex(0x0b4fc2);
+const FIELD = hex(0xf2f2f7);
+const BUTTON = STEP;
+const DANGER = { ...STEP, text: RED };
+const TOGGLE = { off: hex(0xe5e5ea), on: hex(0x34c759), knob: WHITE };
+
+const TITLE_FONT: Font = { size: 22, weight: 700 };
+const DAY_FONT: Font = { size: 13 };
+const CHIP_FONT: Font = { size: 11 };
+const SMALL_FONT: Font = { size: 11 };
+
+/** How tall an hour of a day is, and how wide the times at its left. */
+export const HOUR_HEIGHT = 48;
+const GUTTER = 64;
+const PAD = 12;
+const CHIP_HEIGHT = 16;
+/** The steps of the pickers in the sheet. */
+const TIME_STEP = 15;
+
+const FILL = { width: "fill", height: "fill" } as const;
+const FILL_WIDTH = { width: "fill", height: "fit" } as const;
+
+/** An event as the sheet edits it, in the user's time zone. */
+interface Draft {
+  readonly id: string | undefined;
+  readonly title: string;
+  readonly allDay: boolean;
+  /** The start and the end, in minutes since 1970-01-01 00:00 on the
+   * user's clock. */
+  readonly start: number;
+  readonly end: number;
+  readonly error: string | undefined;
+}
+
+function minutesOf(date: CivilDate, time: CivilTime): number {
+  return (
+    daysBetween({ year: 1970, month: 1, day: 1 }, date) * 1440 +
+    time.hour * 60 +
+    time.minute
+  );
+}
+
+function civilOf(minutes: number): { date: CivilDate; time: CivilTime } {
+  const days = Math.floor(minutes / 1440);
+  const left = minutes - days * 1440;
+  return {
+    date: addDays({ year: 1970, month: 1, day: 1 }, days),
+    time: { hour: Math.floor(left / 60), minute: left % 60 },
+  };
+}
+
+export interface CalendarAppOptions {
+  /** The time now, in milliseconds since the Unix epoch. */
+  readonly now?: () => number;
+}
+
+/** The calendar's screen over `calendar`'s events. */
+export class CalendarApp implements App<Msg> {
+  private readonly now: () => number;
+  private region: Region = regionOf();
+  private instant: number;
+  private mode: "month" | "day" = "month";
+  /** The day shown, or a day of the month shown. */
+  private shown: CivilDate;
+  /** Whether the user has not moved from today, which a change of time
+   * zone then follows. */
+  private atToday = true;
+  private draft: Draft | undefined;
+  private viewport: ViewportSize = [800, 600];
+  readonly titleField = FieldId.create();
+  readonly hours = ScrollId.create();
+
+  constructor(
+    readonly calendar: Calendar,
+    options: CalendarAppOptions = {},
+  ) {
+    this.now = options.now ?? Date.now;
+    this.instant = this.now();
+    this.shown = this.today();
+  }
+
+  private today(): CivilDate {
+    return dateAt(this.instant, this.region.timeZone);
+  }
+
+  connect(send: (message: Msg) => void): void {
+    // Changes made elsewhere, as by an agent, are shown at once.
+    this.calendar.onChange(() => send({ kind: "changed" }));
+  }
+
+  capabilitiesChanged(capabilities: Capabilities): void {
+    this.region = regionOf(capabilities.region);
+    if (this.atToday) {
+      this.shown = this.today();
+    }
+  }
+
+  viewportChanged(viewport: ViewportSize): void {
+    this.viewport = viewport;
+  }
+
+  tickInterval(): number {
+    return 30_000;
+  }
+
+  tick(): void {
+    const today = this.today();
+    this.instant = this.now();
+    if (this.atToday && !sameDate(today, this.today())) {
+      this.shown = this.today();
+    }
+  }
+
+  update(message: Msg, commands: Commands<Msg>): void {
+    switch (message.kind) {
+      case "previous":
+      case "next": {
+        const step = message.kind === "next" ? 1 : -1;
+        this.shown =
+          this.mode === "month"
+            ? addMonths(this.shown, step)
+            : addDays(this.shown, step);
+        this.atToday = false;
+        break;
+      }
+      case "today":
+        this.shown = this.today();
+        this.atToday = true;
+        if (this.mode === "day") {
+          this.scrollToHour(commands, civilAt(this.now(), this.zone).time.hour);
+        }
+        break;
+      case "openDay": {
+        this.shown = parseDate(message.date) ?? this.shown;
+        this.atToday = sameDate(this.shown, this.today());
+        this.mode = "day";
+        this.scrollToHour(commands, 8);
+        break;
+      }
+      case "showMonth":
+        this.mode = "month";
+        break;
+      case "newEvent":
+        this.draft = this.newDraft(message.hour);
+        commands.focusField(this.titleField);
+        break;
+      case "editEvent": {
+        const event = this.calendar.get(message.id);
+        this.draft = event && this.draftOf(event);
+        break;
+      }
+      case "title":
+        this.edit({ title: message.text });
+        break;
+      case "allDay":
+        this.edit({ allDay: message.on });
+        break;
+      case "shiftDay":
+        this.shift(message.end, message.days * 1440);
+        break;
+      case "shiftTime":
+        this.shift(message.end, message.minutes);
+        break;
+      case "save":
+        this.save();
+        break;
+      case "cancel":
+        this.draft = undefined;
+        break;
+      case "delete":
+        if (this.draft?.id !== undefined) {
+          this.calendar.delete(this.draft.id);
+        }
+        this.draft = undefined;
+        break;
+      case "ignore":
+      case "changed":
+        break;
+      default:
+        unreachable(message);
+    }
+  }
+
+  private get zone(): string {
+    return this.region.timeZone;
+  }
+
+  private scrollToHour(commands: Commands<Msg>, hour: number): void {
+    commands.scrollTo(this.hours, Math.max(hour - 1, 0) * HOUR_HEIGHT);
+  }
+
+  private newDraft(hour: number | undefined): Draft {
+    const now = civilAt(this.now(), this.zone);
+    const start =
+      hour !== undefined
+        ? { hour, minute: 0 }
+        : sameDate(this.shown, now.date)
+          ? { hour: Math.min(now.time.hour + 1, 23), minute: 0 }
+          : { hour: 9, minute: 0 };
+    const from = minutesOf(this.shown, start);
+    return {
+      id: undefined,
+      title: "",
+      allDay: false,
+      start: from,
+      end: from + 60,
+      error: undefined,
+    };
+  }
+
+  private draftOf(event: CalendarEvent): Draft {
+    const { time } = event;
+    const base = { id: event.id, title: event.title, error: undefined };
+    if (time.kind === "allDay") {
+      const [first, last] = [
+        parseDate(time.startDate),
+        parseDate(time.endDate),
+      ];
+      // The times are what the sheet shows if the event stops being
+      // all-day.
+      return {
+        ...base,
+        allDay: true,
+        start: minutesOf(first ?? this.shown, { hour: 9, minute: 0 }),
+        end: minutesOf(last ?? this.shown, { hour: 10, minute: 0 }),
+      };
+    }
+    const [start, end] = [
+      civilAt(time.start, this.zone),
+      civilAt(time.end, this.zone),
+    ];
+    return {
+      ...base,
+      allDay: false,
+      start: minutesOf(start.date, start.time),
+      end: minutesOf(end.date, end.time),
+    };
+  }
+
+  private edit(change: Partial<Draft>): void {
+    if (this.draft !== undefined) {
+      this.draft = { ...this.draft, ...change, error: undefined };
+    }
+  }
+
+  /** Moves the start, and the end with it, or the end alone, which
+   * stays after the start. */
+  private shift(end: boolean, minutes: number): void {
+    const draft = this.draft;
+    if (draft === undefined) {
+      return;
+    }
+    if (end) {
+      this.edit({ end: Math.max(draft.end + minutes, draft.start) });
+    } else {
+      this.edit({ start: draft.start + minutes, end: draft.end + minutes });
+    }
+  }
+
+  private timeOf(draft: Draft): EventTime {
+    const [start, end] = [civilOf(draft.start), civilOf(draft.end)];
+    if (draft.allDay) {
+      return {
+        kind: "allDay",
+        startDate: formatDate(start.date),
+        endDate: formatDate(end.date),
+      };
+    }
+    return {
+      kind: "timed",
+      start: instantOf(start.date, start.time, this.zone),
+      end: instantOf(end.date, end.time, this.zone),
+      timeZone: this.zone,
+    };
+  }
+
+  private save(): void {
+    const draft = this.draft;
+    if (draft === undefined) {
+      return;
+    }
+    const fields = {
+      title: draft.title.trim() === "" ? "New Event" : draft.title,
+      time: this.timeOf(draft),
+    };
+    try {
+      if (draft.id === undefined) {
+        this.calendar.create(fields);
+      } else {
+        this.calendar.update(draft.id, fields);
+      }
+      this.draft = undefined;
+    } catch (error) {
+      if (!(error instanceof CalendarError)) {
+        throw error;
+      }
+      this.draft = { ...draft, error: error.message };
+    }
+  }
+
+  view(): View<Msg> {
+    return (
+      <Stack sizing={FILL} style={{ backgroundColor: WHITE }}>
+        {this.mode === "month" ? this.monthView() : this.dayView()}
+        {this.draft !== undefined && this.sheet(this.draft)}
+      </Stack>
+    );
+  }
+
+  private header(title: string, back?: View<Msg>): View<Msg> {
+    return (
+      <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
+        {back ?? <Column />}
+        <Label font={TITLE_FONT} color={TEXT} sizing={FILL_WIDTH}>
+          {title}
+        </Label>
+        <Button colors={BUTTON} onTap={{ kind: "previous" }}>
+          ‹
+        </Button>
+        <Button colors={BUTTON} onTap={{ kind: "today" }}>
+          Today
+        </Button>
+        <Button colors={BUTTON} onTap={{ kind: "next" }}>
+          ›
+        </Button>
+        <Button colors={BUTTON} onTap={{ kind: "newEvent" }}>
+          +
+        </Button>
+      </Row>
+    );
+  }
+
+  /** The events on each day from `first`, for `count` days. */
+  private eventsByDay(first: CivilDate, count: number): CalendarEvent[][] {
+    const last = addDays(first, count - 1);
+    const events = this.calendar.listDays(
+      formatDate(first),
+      formatDate(last),
+      this.zone,
+    );
+    return Array.from({ length: count }, (_, index) => {
+      const day = addDays(first, index);
+      const [from, to] = [
+        startOfDay(day, this.zone),
+        startOfDay(addDays(day, 1), this.zone),
+      ];
+      const text = formatDate(day);
+      return events.filter(({ time }) =>
+        time.kind === "allDay"
+          ? time.startDate <= text && time.endDate >= text
+          : time.start < to && (time.end > from || time.start >= from),
+      );
+    });
+  }
+
+  private monthView(): View<Msg> {
+    const first = startOfWeek(
+      { ...this.shown, day: 1 },
+      this.region.firstDayOfWeek,
+    );
+    const byDay = this.eventsByDay(first, 42);
+    const title = formatDay(this.shown, this.region, {
+      month: "long",
+      year: "numeric",
+    });
+    const cellHeight = (this.viewport[1] - 110) / 6;
+    const chips = Math.max(
+      Math.floor((cellHeight - 30) / (CHIP_HEIGHT + 2)),
+      1,
+    );
+    const weeks = Array.from({ length: 6 }, (_, week) =>
+      Array.from({ length: 7 }, (_, day) => week * 7 + day),
+    );
+    return (
+      <Column sizing={FILL} gap={8} padding={Insets.all(PAD)}>
+        {this.header(title)}
+        <Row sizing={FILL_WIDTH}>
+          {weekdayNames(this.region).map((name) => (
+            <Label
+              font={SMALL_FONT}
+              color={SECONDARY}
+              alignment={HorizontalAlignment.CENTER}
+              sizing={FILL_WIDTH}
+            >
+              {name}
+            </Label>
+          ))}
+        </Row>
+        <Column sizing={FILL} gap={1} style={{ backgroundColor: SEPARATOR }}>
+          {weeks.map((days) => (
+            <Row sizing={FILL} gap={1}>
+              {days.map((index) =>
+                this.dayCell(addDays(first, index), byDay[index] ?? [], chips),
+              )}
+            </Row>
+          ))}
+        </Column>
+      </Column>
+    );
+  }
+
+  private dayCell(
+    day: CivilDate,
+    events: CalendarEvent[],
+    chips: number,
+  ): View<Msg> {
+    const today = sameDate(day, this.today());
+    const inMonth = day.month === this.shown.month;
+    const number = String(day.day);
+    const shown = events.length > chips ? events.slice(0, chips - 1) : events;
+    const more = events.length - shown.length;
+    return (
+      <Widget
+        widget={new Tap<Msg>({ kind: "openDay", date: formatDate(day) })}
+        sizing={FILL}
+        style={{ backgroundColor: WHITE, clipsChildren: true }}
+      >
+        <Column
+          sizing={FILL}
+          gap={2}
+          padding={Insets.all(4)}
+          horizontal="start"
+          vertical="start"
+        >
+          {today ? (
+            <Stack
+              sizing={{ width: 24, height: 24 }}
+              style={{ backgroundColor: RED, cornerRadius: 12 }}
+            >
+              <Label font={DAY_FONT} color={WHITE}>
+                {number}
+              </Label>
+            </Stack>
+          ) : (
+            <Label font={DAY_FONT} color={inMonth ? TEXT : SECONDARY}>
+              {number}
+            </Label>
+          )}
+          {shown.map((event) => this.chip(event))}
+          {more > 0 && (
+            <Label font={CHIP_FONT} color={SECONDARY}>
+              {`+${more} more`}
+            </Label>
+          )}
+        </Column>
+      </Widget>
+    );
+  }
+
+  private chip(event: CalendarEvent): View<Msg> {
+    const { time } = event;
+    const text =
+      time.kind === "allDay"
+        ? event.title
+        : `${formatTime(civilAt(time.start, this.zone).time, this.region)} ${event.title}`;
+    return (
+      <Label
+        font={CHIP_FONT}
+        color={EVENT_TEXT}
+        sizing={FILL_WIDTH}
+        style={
+          time.kind === "allDay"
+            ? { backgroundColor: EVENT_BACKGROUND, cornerRadius: 3 }
+            : {}
+        }
+      >
+        {text}
+      </Label>
+    );
+  }
+
+  private dayView(): View<Msg> {
+    const [events] = this.eventsByDay(this.shown, 1);
+    const allDay = (events ?? []).filter(
+      (event) => event.time.kind === "allDay",
+    );
+    const timed = (events ?? []).filter((event) => event.time.kind === "timed");
+    const title = formatDay(this.shown, this.region, {
+      weekday: "long",
+      month: "long",
+      day: "numeric",
+    });
+    const month = formatDay(this.shown, this.region, { month: "short" });
+    const back = (
+      <Button colors={BUTTON} onTap={{ kind: "showMonth" }}>
+        {`‹ ${month}`}
+      </Button>
+    );
+    return (
+      <Column sizing={FILL} gap={8} padding={Insets.all(PAD)}>
+        {this.header(title, back)}
+        {allDay.length > 0 && (
+          <Column gap={2} sizing={FILL_WIDTH}>
+            {allDay.map((event) => (
+              <Widget
+                widget={new Tap<Msg>({ kind: "editEvent", id: event.id })}
+                sizing={FILL_WIDTH}
+                style={{ backgroundColor: EVENT_BACKGROUND, cornerRadius: 4 }}
+              >
+                <Label font={DAY_FONT} color={EVENT_TEXT}>
+                  {` ${event.title}`}
+                </Label>
+              </Widget>
+            ))}
+          </Column>
+        )}
+        <Scroll id={this.hours} sizing={FILL}>
+          <Stack
+            sizing={{ width: "fill", height: 24 * HOUR_HEIGHT }}
+            horizontal="start"
+            vertical="start"
+          >
+            <Column sizing={FILL_WIDTH}>
+              {Array.from({ length: 24 }, (_, hour) => this.hourRow(hour))}
+            </Column>
+            {this.boxes(timed)}
+            {sameDate(this.shown, this.today()) && this.nowLine()}
+          </Stack>
+        </Scroll>
+      </Column>
+    );
+  }
+
+  private hourRow(hour: number): View<Msg> {
+    return (
+      <Widget
+        widget={new Tap<Msg>({ kind: "newEvent", hour })}
+        sizing={{ width: "fill", height: HOUR_HEIGHT }}
+      >
+        <Row sizing={FILL} gap={8} vertical="start">
+          <Label
+            font={SMALL_FONT}
+            color={SECONDARY}
+            alignment={HorizontalAlignment.RIGHT}
+            sizing={{ width: GUTTER - 8, height: "fit" }}
+          >
+            {hour === 0 ? "" : formatTime({ hour, minute: 0 }, this.region)}
+          </Label>
+          <Column
+            sizing={{ width: "fill", height: 1 }}
+            style={{ backgroundColor: SEPARATOR }}
+          />
+        </Row>
+      </Widget>
+    );
+  }
+
+  /** The minutes since the start of the shown day of `instant`, within
+   * the day. */
+  private minuteOfDay(instant: number): number {
+    const start = startOfDay(this.shown, this.zone);
+    return Math.min(Math.max((instant - start) / 60_000, 0), 24 * 60);
+  }
+
+  /** The timed events, each where its time is, side by side where they
+   * overlap. */
+  private boxes(events: CalendarEvent[]): View<Msg>[] {
+    const width = this.viewport[0] - 2 * PAD - GUTTER - 4;
+    return layOut(
+      events.map((event) => {
+        const time = event.time as Extract<EventTime, { kind: "timed" }>;
+        const top = this.minuteOfDay(time.start);
+        return {
+          event,
+          top,
+          bottom: Math.max(this.minuteOfDay(time.end), top + 20),
+        };
+      }),
+    ).map(({ item, lane, lanes }) => {
+      const { event, top, bottom } = item;
+      const laneWidth = width / lanes;
+      const start = (event.time as { start: number }).start;
+      return (
+        <Stack
+          padding={{
+            left: GUTTER + lane * laneWidth,
+            top: (top * HOUR_HEIGHT) / 60,
+            right: 0,
+            bottom: 0,
+          }}
+          horizontal="start"
+          vertical="start"
+          style={{ pointerTransparent: true }}
+        >
+          <Widget
+            widget={
+              new Tap<Msg>(
+                { kind: "editEvent", id: event.id },
+                { padding: Insets.all(4) },
+              )
+            }
+            sizing={{
+              width: Math.max(laneWidth - 2, 8),
+              height: Math.max(((bottom - top) * HOUR_HEIGHT) / 60 - 2, 12),
+            }}
+            style={{
+              backgroundColor: EVENT_BACKGROUND,
+              cornerRadius: 4,
+              clipsChildren: true,
+            }}
+          >
+            <Column gap={1} horizontal="start">
+              <Label font={{ ...CHIP_FONT, weight: 600 }} color={EVENT_TEXT}>
+                {event.title}
+              </Label>
+              <Label font={CHIP_FONT} color={EVENT_TEXT}>
+                {formatTime(civilAt(start, this.zone).time, this.region)}
+              </Label>
+            </Column>
+          </Widget>
+        </Stack>
+      );
+    });
+  }
+
+  private nowLine(): View<Msg> {
+    const top = (this.minuteOfDay(this.now()) * HOUR_HEIGHT) / 60;
+    return (
+      <Stack
+        sizing={FILL_WIDTH}
+        padding={{ left: GUTTER - 4, top: top - 4, right: 0, bottom: 0 }}
+        horizontal="start"
+        vertical="start"
+        style={{ pointerTransparent: true }}
+      >
+        <Row
+          sizing={FILL_WIDTH}
+          vertical="center"
+          style={{ pointerTransparent: true }}
+        >
+          <Column
+            sizing={{ width: 8, height: 8 }}
+            style={{ backgroundColor: RED, cornerRadius: 4 }}
+          />
+          <Column
+            sizing={{ width: "fill", height: 2 }}
+            style={{ backgroundColor: RED }}
+          />
+        </Row>
+      </Stack>
+    );
+  }
+
+  private sheet(draft: Draft): View<Msg> {
+    const width = Math.min(400, this.viewport[0] - 2 * PAD);
+    const [start, end] = [civilOf(draft.start), civilOf(draft.end)];
+    const day = (date: CivilDate) =>
+      formatDay(date, this.region, {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+      });
+    const when = (isEnd: boolean, at: { date: CivilDate; time: CivilTime }) => (
+      <Column gap={4} sizing={FILL_WIDTH} horizontal="start">
+        <Label font={SMALL_FONT} color={SECONDARY}>
+          {isEnd ? "Ends" : "Starts"}
+        </Label>
+        <Row gap={12} vertical="center">
+          <Stepper
+            text={day(at.date)}
+            width={110}
+            onPrevious={{ kind: "shiftDay", end: isEnd, days: -1 }}
+            onNext={{ kind: "shiftDay", end: isEnd, days: 1 }}
+          />
+          {!draft.allDay && (
+            <Stepper
+              text={formatTime(at.time, this.region)}
+              width={76}
+              onPrevious={{
+                kind: "shiftTime",
+                end: isEnd,
+                minutes: -TIME_STEP,
+              }}
+              onNext={{ kind: "shiftTime", end: isEnd, minutes: TIME_STEP }}
+            />
+          )}
+        </Row>
+      </Column>
+    );
+    return (
+      <Widget
+        widget={
+          new Tap<Msg>(
+            { kind: "cancel" },
+            { horizontal: "center", vertical: "center" },
+          )
+        }
+        sizing={FILL}
+        style={{ backgroundColor: rgba(0, 0, 0, 0.3) }}
+      >
+        <Widget
+          widget={new Tap<Msg>({ kind: "ignore" }, { padding: Insets.all(16) })}
+          sizing={{ width, height: "fit" }}
+          style={{ backgroundColor: WHITE, cornerRadius: 14 }}
+        >
+          <Column gap={14} sizing={FILL_WIDTH}>
+            <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
+              <Button colors={BUTTON} onTap={{ kind: "cancel" }}>
+                Cancel
+              </Button>
+              <Label
+                font={{ size: 17, weight: 600 }}
+                color={TEXT}
+                alignment={HorizontalAlignment.CENTER}
+                sizing={FILL_WIDTH}
+              >
+                {draft.id === undefined ? "New Event" : "Edit Event"}
+              </Label>
+              <Button colors={BUTTON} onTap={{ kind: "save" }}>
+                Save
+              </Button>
+            </Row>
+            <TextField
+              id={this.titleField}
+              text={draft.title}
+              placeholder="Title"
+              font={{ size: 17 }}
+              color={TEXT}
+              onChange={(text) => ({ kind: "title", text })}
+              onSubmit={() => ({ kind: "save" })}
+              sizing={FILL_WIDTH}
+              style={{ backgroundColor: FIELD, cornerRadius: 8 }}
+            />
+            <Widget
+              widget={new Tap<Msg>({ kind: "allDay", on: !draft.allDay })}
+              sizing={FILL_WIDTH}
+            >
+              <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
+                <Label font={{ size: 15 }} color={TEXT} sizing={FILL_WIDTH}>
+                  All-day
+                </Label>
+                <Toggle
+                  on={draft.allDay}
+                  colors={TOGGLE}
+                  onChange={(on) => ({ kind: "allDay", on })}
+                />
+              </Row>
+            </Widget>
+            {when(false, start)}
+            {when(true, end)}
+            {draft.error !== undefined && (
+              <Label font={SMALL_FONT} color={RED}>
+                {draft.error}
+              </Label>
+            )}
+            {draft.id !== undefined && (
+              <Button colors={DANGER} onTap={{ kind: "delete" }}>
+                Delete Event
+              </Button>
+            )}
+          </Column>
+        </Widget>
+      </Widget>
+    );
+  }
+}
+
+/** Puts each of `items` in a lane, side by side with those it overlaps:
+ * `lanes` is how many lanes its group of overlapping items has. */
+export function layOut<T extends { top: number; bottom: number }>(
+  items: readonly T[],
+): { item: T; lane: number; lanes: number }[] {
+  const sorted = [...items].sort(
+    (a, b) => a.top - b.top || b.bottom - a.bottom,
+  );
+  const placed: { item: T; lane: number; lanes: number }[] = [];
+  let group: { item: T; lane: number; lanes: number }[] = [];
+  let ends: number[] = [];
+  let groupEnd = -Infinity;
+  const close = () => {
+    for (const entry of group) {
+      entry.lanes = ends.length;
+    }
+    placed.push(...group);
+    group = [];
+    ends = [];
+  };
+  for (const item of sorted) {
+    if (item.top >= groupEnd) {
+      close();
+    }
+    let lane = ends.findIndex((end) => end <= item.top);
+    if (lane < 0) {
+      lane = ends.length;
+      ends.push(item.bottom);
+    } else {
+      ends[lane] = item.bottom;
+    }
+    group.push({ item, lane, lanes: 1 });
+    groupEnd = Math.max(groupEnd, item.bottom);
+  }
+  close();
+  return placed;
+}

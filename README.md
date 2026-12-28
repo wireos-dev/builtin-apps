@@ -10,6 +10,7 @@ user's display.
 | App | What it is |
 |---|---|
 | [`calculator`](calculator) | A calculator |
+| [`calendar`](calendar) | A calendar: a month of days, a day of hours, and events in the user's time zone |
 
 ## Build and test
 

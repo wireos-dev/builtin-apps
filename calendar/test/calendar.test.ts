@@ -1,0 +1,190 @@
+import { expect, test } from "bun:test";
+import { Capabilities_HourCycle } from "viewwire/protocol";
+import { BENCH_CAPABILITIES, Bench } from "viewwire/testing";
+import { instantOf } from "../../shared/src/dates.ts";
+import { CalendarApp, layOut } from "../src/calendar.tsx";
+import { Calendar } from "../src/events.ts";
+import { SqliteEventStore } from "../src/store.ts";
+
+const ZONE = "Asia/Taipei";
+// Tuesday, 2026-12-29, 10:20 in Taipei.
+const NOW = instantOf(
+  { year: 2026, month: 12, day: 29 },
+  { hour: 10, minute: 20 },
+  ZONE,
+);
+
+function open(zone = ZONE): { bench: Bench; calendar: Calendar } {
+  const calendar = new Calendar(new SqliteEventStore(":memory:"), {
+    now: () => NOW,
+  });
+  const bench = new Bench(
+    new CalendarApp(calendar, { now: () => NOW }),
+    800,
+    700,
+  );
+  bench.capabilities({
+    ...BENCH_CAPABILITIES,
+    timeZone: zone,
+    locale: "en-US",
+    firstDayOfWeek: 7,
+    hourCycle: Capabilities_HourCycle.HOUR_CYCLE_12,
+  });
+  return { bench, calendar };
+}
+
+const at = (day: number, hour: number, minute = 0) =>
+  instantOf({ year: 2026, month: 12, day }, { hour, minute }, ZONE);
+
+test("it starts on this month, with nothing in it", () => {
+  const { bench } = open();
+  const texts = bench.texts();
+  expect(texts).toContain("December 2026");
+  // Weeks start on Sunday in the US: November 29 to January 9.
+  const days = texts.slice(texts.indexOf("Sun"), texts.indexOf("Sat") + 1);
+  expect(days).toEqual(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]);
+  expect(
+    texts.slice(texts.indexOf("Sat") + 1, texts.indexOf("Sat") + 3),
+  ).toEqual(["29", "30"]);
+  expect(texts.at(-1)).toBe("9");
+});
+
+test("a new event is made in the sheet and shown on its day", () => {
+  const { bench, calendar } = open();
+  bench.tapText("+");
+  expect(bench.texts()).toContain("New Event");
+  bench.typeInto("Title", "Lunch with Ann");
+  bench.submit();
+  expect(bench.texts()).not.toContain("New Event");
+  const [event] = calendar.listDays("2026-12-29", "2026-12-29", ZONE);
+  // An hour from the next whole hour.
+  expect(event).toMatchObject({
+    title: "Lunch with Ann",
+    time: { kind: "timed", start: at(29, 11), end: at(29, 12), timeZone: ZONE },
+  });
+  expect(bench.texts()).toContain(
+    "11:00\u202fAM Lunch with Ann".replace("\u202f", spaceBeforeAm()),
+  );
+});
+
+/** The space ICU puts before AM. */
+function spaceBeforeAm(): string {
+  return new Intl.DateTimeFormat("en-US", { hour: "numeric", timeZone: "UTC" })
+    .format(0)
+    .replace(/^\d+(\s)AM$/u, "$1");
+}
+
+test("the sheet's pickers step the times, and the end follows the start", () => {
+  const { bench, calendar } = open();
+  bench.tapText("+");
+  const arrows = () => bench.texts().filter((text) => text === "›");
+  expect(arrows().length).toBe(1 + 4);
+  // The second "›" is the start's day, the third its time.
+  tapNth(bench, "›", 1);
+  tapNth(bench, "›", 2);
+  tapNth(bench, "›", 4);
+  bench.tapText("Save");
+  const [event] = calendar.listDays("2026-12-30", "2026-12-30", ZONE);
+  expect(event?.title).toBe("New Event");
+  expect(event?.time).toMatchObject({
+    start: at(30, 11, 15),
+    end: at(30, 12, 30),
+  });
+});
+
+function tapNth(bench: Bench, text: string, index: number): void {
+  const found = bench
+    .draw()
+    .filter((one) => one.kind === "text" && one.text === text)[index];
+  if (!found?.rect) {
+    throw new Error(`no ${text} #${index}`);
+  }
+  const [x, y, width, height] = found.rect;
+  bench.tap(x + width / 2, y + height / 2);
+}
+
+test("an all-day event spans its days", () => {
+  const { bench, calendar } = open();
+  bench.tapText("+");
+  bench.typeInto("Title", "Trip");
+  // The whole row turns it on.
+  bench.tapText("All-day");
+  // Without times, the third "›" is the end's day.
+  tapNth(bench, "›", 2);
+  bench.tapText("Save");
+  expect(calendar.listDays("2026-12-29", "2026-12-29", ZONE)[0]?.time).toEqual({
+    kind: "allDay",
+    startDate: "2026-12-29",
+    endDate: "2026-12-30",
+  });
+  expect(bench.texts().filter((text) => text === "Trip").length).toBe(2);
+});
+
+test("a day shows its hours and events, which open in the sheet", () => {
+  const { bench, calendar } = open();
+  calendar.create({
+    title: "Standup",
+    time: {
+      kind: "timed",
+      start: at(30, 9),
+      end: at(30, 9, 30),
+      timeZone: ZONE,
+    },
+  });
+  // The first 30 is November's.
+  tapNth(bench, "30", 1);
+  const texts = bench.texts();
+  expect(texts).toContain("Wednesday, December 30");
+  expect(texts).toContain("Standup");
+  bench.tapText("Standup");
+  expect(bench.texts()).toContain("Edit Event");
+  expect(bench.field("Standup")).toBeDefined();
+  bench.tapText("Delete Event");
+  expect(calendar.listDays("2026-12-30", "2026-12-30", ZONE)).toEqual([]);
+  bench.tapText("‹ Dec");
+  expect(bench.texts()).toContain("December 2026");
+});
+
+test("months and days are stepped through, and Today comes back", () => {
+  const { bench } = open();
+  tapNth(bench, "›", 0);
+  expect(bench.texts()).toContain("January 2027");
+  bench.tapText("Today");
+  expect(bench.texts()).toContain("December 2026");
+  tapNth(bench, "29", 1);
+  tapNth(bench, "‹", 0);
+  expect(bench.texts()).toContain("Monday, December 28");
+});
+
+test("events made elsewhere are shown at once", () => {
+  const { bench, calendar } = open();
+  calendar.create({
+    title: "Made by an agent",
+    time: { kind: "allDay", startDate: "2026-12-31", endDate: "2026-12-31" },
+  });
+  bench.sync();
+  expect(bench.texts()).toContain("Made by an agent");
+});
+
+test("the day is the user's, where the user is", () => {
+  // 10:20 in Taipei is 18:20 the day before in Los Angeles.
+  const { bench } = open("America/Los_Angeles");
+  bench.tapText("Today");
+  bench.tapText("28");
+  expect(bench.texts()).toContain("Monday, December 28");
+});
+
+test("overlapping events are put side by side", () => {
+  const lanes = layOut([
+    { top: 0, bottom: 60 },
+    { top: 30, bottom: 90 },
+    { top: 60, bottom: 120 },
+    { top: 200, bottom: 230 },
+  ]).map(({ item, lane, lanes }) => [item.top, lane, lanes]);
+  expect(lanes).toEqual([
+    [0, 0, 2],
+    [30, 1, 2],
+    [60, 0, 2],
+    [200, 0, 1],
+  ]);
+});
