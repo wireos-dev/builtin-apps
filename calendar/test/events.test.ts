@@ -1,0 +1,125 @@
+import { expect, test } from "bun:test";
+import { instantOf, parseDate } from "../../shared/src/dates.ts";
+import { Calendar, CalendarError, type EventChange } from "../src/events.ts";
+import { SqliteEventStore } from "../src/store.ts";
+
+const ZONE = "Asia/Taipei";
+
+function at(date: string, hour: number, minute = 0, zone = ZONE): number {
+  const day = parseDate(date);
+  if (day === undefined) {
+    throw new Error(date);
+  }
+  return instantOf(day, { hour, minute }, zone);
+}
+
+function makeCalendar(): { calendar: Calendar; changes: EventChange[] } {
+  let id = 0;
+  const calendar = new Calendar(new SqliteEventStore(":memory:"), {
+    now: () => 1_000,
+    newId: () => `id-${++id}`,
+  });
+  const changes: EventChange[] = [];
+  calendar.onChange((change) => changes.push(change));
+  return { calendar, changes };
+}
+
+const timed = (start: number, end: number) =>
+  ({ kind: "timed", start, end, timeZone: ZONE }) as const;
+
+test("events are made, changed, and deleted by their IDs", () => {
+  const { calendar, changes } = makeCalendar();
+  const lunch = calendar.create({
+    title: "Lunch",
+    time: timed(at("2026-12-29", 12), at("2026-12-29", 13)),
+  });
+  expect(lunch).toMatchObject({ id: "id-1", notes: "", created: 1_000 });
+  expect(calendar.get("id-1")).toEqual(lunch);
+  const moved = calendar.update("id-1", { title: "Long lunch" });
+  expect(moved.time).toEqual(lunch.time);
+  expect(calendar.get("id-1")?.title).toBe("Long lunch");
+  expect(calendar.delete("id-1")).toBe(true);
+  expect(calendar.delete("id-1")).toBe(false);
+  expect(calendar.get("id-1")).toBeUndefined();
+  expect(changes.map((change) => change.kind)).toEqual([
+    "created",
+    "updated",
+    "deleted",
+  ]);
+  expect(() => calendar.update("id-1", {})).toThrow(CalendarError);
+});
+
+test("days list what happens on them, all-day events first", () => {
+  const { calendar } = makeCalendar();
+  calendar.create({
+    title: "Late",
+    time: timed(at("2026-12-29", 23), at("2026-12-30", 1)),
+  });
+  calendar.create({
+    title: "Early",
+    time: timed(at("2026-12-29", 8), at("2026-12-29", 9)),
+  });
+  calendar.create({
+    title: "Trip",
+    time: { kind: "allDay", startDate: "2026-12-28", endDate: "2026-12-30" },
+  });
+  calendar.create({
+    title: "Tomorrow",
+    time: timed(at("2026-12-30", 10), at("2026-12-30", 10)),
+  });
+  const titles = (from: string, to: string, zone = ZONE) =>
+    calendar.listDays(from, to, zone).map((event) => event.title);
+  expect(titles("2026-12-29", "2026-12-29")).toEqual(["Trip", "Early", "Late"]);
+  expect(titles("2026-12-30", "2026-12-30")).toEqual([
+    "Trip",
+    "Late",
+    "Tomorrow",
+  ]);
+  expect(titles("2026-12-31", "2027-01-31")).toEqual([]);
+  // Where the user is, 8:00 in Taipei is the day before.
+  expect(titles("2026-12-28", "2026-12-28", "America/Los_Angeles")).toEqual([
+    "Trip",
+    "Early",
+  ]);
+  expect(() => calendar.listDays("2026-12-30", "2026-12-29", ZONE)).toThrow(
+    "no days",
+  );
+  expect(() => calendar.listDays("2026-01-01", "2029-01-01", ZONE)).toThrow(
+    "too many days",
+  );
+});
+
+test("what an event is made with is checked", () => {
+  const { calendar } = makeCalendar();
+  const bad = (time: unknown) => () =>
+    calendar.create({ title: "x", time: time as never });
+  expect(bad(timed(2, 1))).toThrow("ends after it starts");
+  expect(bad({ kind: "timed", start: 0, end: 1, timeZone: "Nowhere" })).toThrow(
+    "no time zone",
+  );
+  expect(
+    bad({ kind: "allDay", startDate: "2026-02-30", endDate: "2026-03-01" }),
+  ).toThrow("YYYY-MM-DD");
+  expect(bad({ kind: "weekly" })).toThrow("timed or all-day");
+  expect(() =>
+    calendar.create({ title: "x".repeat(1025), time: timed(0, 0) }),
+  ).toThrow("title");
+});
+
+test("search finds text in titles and notes, the latest first", () => {
+  const { calendar } = makeCalendar();
+  calendar.create({ title: "Dentist", time: timed(0, 1) });
+  calendar.create({
+    title: "Call",
+    notes: "ask the dentist about 100%",
+    time: timed(5, 6),
+  });
+  calendar.create({ title: "Gym", time: timed(9, 10) });
+  expect(calendar.search("DENTIST").map((event) => event.title)).toEqual([
+    "Call",
+    "Dentist",
+  ]);
+  expect(calendar.search("100%").length).toBe(1);
+  expect(calendar.search("_").length).toBe(0);
+  expect(calendar.search("  ")).toEqual([]);
+});
