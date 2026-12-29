@@ -9,6 +9,7 @@ import type { Confirm, Question } from "../../shared/src/confirm.ts";
 import {
   type CivilDate,
   civilAt,
+  dateAt,
   isTimeZone,
   parseDate,
 } from "../../shared/src/dates.ts";
@@ -188,13 +189,21 @@ function reported<T>(operation: () => T): T {
   }
 }
 
-/** When an event is, as the user reads it where `region` says. */
-export function whenOf(time: EventTime, region: Region): string {
+/** When an event is, as the user reads it where `region` says at
+ * `now`: a day of another year says its year, so that an event a year
+ * off, as an agent may make one, is seen. */
+export function whenOf(
+  time: EventTime,
+  region: Region,
+  now: number = Date.now(),
+): string {
+  const thisYear = dateAt(now, region.timeZone).year;
   const day = (date: CivilDate) =>
     formatDay(date, region, {
       weekday: "short",
       month: "short",
       day: "numeric",
+      ...(date.year === thisYear ? {} : { year: "numeric" }),
     });
   if (time.kind === "allDay") {
     const [first, last] = [parseDate(time.startDate), parseDate(time.endDate)];
@@ -221,6 +230,8 @@ export interface CalendarToolsOptions {
   readonly confirm?: Confirm;
   /** Where the user is, for the days and times of a question. */
   readonly region?: () => Region;
+  /** The time now, for the year of a question's days. */
+  readonly now?: () => number;
 }
 
 /** An MCP server with the calendar's tools. */
@@ -230,9 +241,10 @@ export function calendarTools(
   options: CalendarToolsOptions = {},
 ): McpServer {
   const region = options.region ?? (() => regionOf());
+  const now = options.now ?? Date.now;
   const lines = (event: { title: string; time: EventTime }) => [
     event.title,
-    whenOf(event.time, region()),
+    whenOf(event.time, region(), now()),
   ];
   /** Asks `question`, and throws if the user declines `what`. */
   const confirmed = async (question: Question, what: string) => {
@@ -375,8 +387,8 @@ export function calendarTools(
         const changed = reported(() => calendar.patched(id, patch));
         // The event is there, or patched would have thrown.
         const event = calendar.get(id) ?? changed;
-        const was = whenOf(event.time, region());
-        const when = whenOf(changed.time, region());
+        const was = whenOf(event.time, region(), now());
+        const when = whenOf(changed.time, region(), now());
         const details = [
           changed.title === event.title
             ? event.title

@@ -4,7 +4,7 @@ import { type Question, Questions } from "../../shared/src/confirm.ts";
 import { formatTime, regionOf } from "../../shared/src/region.ts";
 import { Calendar } from "../src/events.ts";
 import { SqliteEventStore } from "../src/store.ts";
-import { calendarTools } from "../src/tools.ts";
+import { calendarTools, whenOf } from "../src/tools.ts";
 
 const META = {
   "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
@@ -33,6 +33,8 @@ function setUp(confirm?: (question: Question) => Promise<boolean>) {
       return confirm === undefined ? true : confirm(question);
     },
     region: () => REGION,
+    // In the year of the events the tests make, so their days say none.
+    now: () => Date.parse("2027-01-01T00:00:00Z"),
   });
   /** Calls the tool `name`, and returns its result. */
   const call = async (name: string, args: Record<string, unknown>) => {
@@ -301,4 +303,18 @@ test("a long list is cut to fit, and says so", async () => {
   expect(events[0]?.notes).toHaveLength(2000);
   const found = await call("search_events", { text: "meeting", limit: 200 });
   expect((found.structuredContent as { more: boolean }).more).toBe(true);
+});
+
+test("a question's day of another year says its year", () => {
+  const start = Date.parse("2028-01-07T04:00:00Z");
+  const time = {
+    kind: "timed",
+    start,
+    end: start + 3_600_000,
+    timeZone: "Asia/Taipei",
+  } as const;
+  const now = Date.parse("2027-12-29T04:00:00Z");
+  expect(whenOf(time, REGION, now)).toStartWith("Fri, Jan 7, 2028, ");
+  expect(whenOf(time, REGION, start)).toStartWith("Fri, Jan 7, ");
+  expect(whenOf(time, REGION, start)).not.toContain("2028");
 });

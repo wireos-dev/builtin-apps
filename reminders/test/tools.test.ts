@@ -246,7 +246,8 @@ test("nothing is made until the user says yes", async () => {
     title: "Add this reminder?",
     details: [
       "Call Amy",
-      `Sat, Jan 2, ${formatTime({ hour: 9, minute: 0 }, REGION)}`,
+      // Next year's day says its year.
+      `Sat, Jan 2, 2027, ${formatTime({ hour: 9, minute: 0 }, REGION)}`,
     ],
     confirm: "Add",
     destructive: false,

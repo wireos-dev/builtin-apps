@@ -151,7 +151,8 @@ test("a reminder due on a day is moved to another day in the sheet", () => {
   expect(bench.texts()).toContain("Fri, Jan 1, 2027");
   bench.tapText("Done");
   expect(reminders.get(id)?.due).toEqual({ kind: "date", date: "2027-01-01" });
-  expect(bench.texts()).toContain("Fri, Jan 1");
+  // A day of another year says its year.
+  expect(bench.texts()).toContain("Fri, Jan 1, 2027");
 });
 
 test("a time turns on a day, and turning the time off turns off the alarm", () => {

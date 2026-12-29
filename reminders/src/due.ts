@@ -28,10 +28,13 @@ export function dueText(
     if (sameDate(date, addDays(today, 1))) {
       return "Tomorrow";
     }
+    // A day of another year says its year, so that a reminder a year
+    // off, as an agent may make one, is seen.
     return formatDay(date, region, {
       weekday: "short",
       month: "short",
       day: "numeric",
+      ...(date.year === today.year ? {} : { year: "numeric" }),
     });
   };
   if (due.kind === "date") {
