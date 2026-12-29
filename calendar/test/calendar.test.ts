@@ -480,3 +480,153 @@ test("the time now is a red line across today's column only", () => {
   expect(x).toBeGreaterThan((monday + tuesday) / 2 - 8);
   expect(x + width).toBeLessThan((tuesday + wednesday) / 2 + 2);
 });
+
+/** A time as the calendar shows it, such as 9:15 AM. */
+function clock(hour: number, minute: number): string {
+  const text = time(hour);
+  return text.replace(":00", `:${String(minute).padStart(2, "0")}`);
+}
+
+/** The top of `hour` where the hours are drawn now. */
+function hourTop(bench: Bench, hour: number): number {
+  // An hour's time is drawn at its top.
+  return bench.rectOf(time(hour))[1];
+}
+
+/** Presses at `from`, holds it still until the long press is over, and
+ * drags to each of `to`, without releasing. */
+function holdAndDrag(
+  bench: Bench,
+  from: readonly [number, number],
+  ...to: (readonly [number, number])[]
+): void {
+  bench.pointer("down", ...from);
+  bench.now += 500;
+  bench.expire();
+  for (const point of to) {
+    bench.now += 50;
+    bench.pointer("move", ...point);
+  }
+}
+
+/** The start and end of each event on December `day`. */
+function timesOn(calendar: Calendar, day: number): [number, number][] {
+  const date = `2026-12-${day}`;
+  return calendar
+    .listDays(date, date, ZONE)
+    .map(({ time }) => [
+      (time as { start: number }).start,
+      (time as { end: number }).end,
+    ]);
+}
+
+test("a long press on a day's hours and a drag select the hours of an event", () => {
+  const { bench, calendar } = open();
+  tapNth(bench, "31", 0);
+  const nine = hourTop(bench, 9);
+  // From 9:25, in the quarter from 9:15, to 10:40, in the one to 10:45.
+  holdAndDrag(
+    bench,
+    [400, nine + 20],
+    [400, nine + HOUR_HEIGHT],
+    [400, nine + 1.7 * HOUR_HEIGHT],
+  );
+  expect(bench.texts()).toContain(`${clock(9, 15)} \u2013 ${clock(10, 45)}`);
+  // The hours stayed where they were.
+  expect(hourTop(bench, 9)).toBe(nine);
+  expect(bench.texts()).not.toContain("New Event");
+  bench.pointer("up", 400, nine + 1.7 * HOUR_HEIGHT);
+  expect(bench.texts()).toContain("New Event");
+  expect(bench.texts()).toContain(clock(9, 15));
+  expect(bench.texts()).toContain(clock(10, 45));
+  bench.tapText("Save");
+  expect(timesOn(calendar, 31)).toEqual([[at(31, 9, 15), at(31, 10, 45)]]);
+  // The hours scroll again.
+  bench.drag([400, nine + 200], [400, nine + 100]);
+  expect(hourTop(bench, 9)).toBeCloseTo(nine - 100, 0);
+});
+
+test("hours are selected upward too, and back over the press", () => {
+  const { bench, calendar } = open();
+  tapNth(bench, "31", 0);
+  const nine = hourTop(bench, 9);
+  // From 11:40 up to 10:05, then back down to 10:50.
+  holdAndDrag(
+    bench,
+    [400, nine + (2 + 40 / 60) * HOUR_HEIGHT],
+    [400, nine + (1 + 5 / 60) * HOUR_HEIGHT],
+  );
+  expect(bench.texts()).toContain(`${clock(10, 0)} \u2013 ${clock(11, 45)}`);
+  bench.now += 50;
+  bench.pointer("move", 400, nine + (1 + 50 / 60) * HOUR_HEIGHT);
+  expect(bench.texts()).toContain(`${clock(10, 45)} \u2013 ${clock(11, 45)}`);
+  bench.pointer("up", 400, nine + (1 + 50 / 60) * HOUR_HEIGHT);
+  bench.tapText("Save");
+  expect(timesOn(calendar, 31)).toEqual([[at(31, 10, 45), at(31, 11, 45)]]);
+});
+
+test("a long press without a drag selects its quarter of an hour", () => {
+  const { bench, calendar } = open();
+  tapNth(bench, "31", 0);
+  const nine = hourTop(bench, 9);
+  holdAndDrag(bench, [400, nine + 28]);
+  expect(bench.texts()).toContain(`${clock(9, 30)} \u2013 ${clock(9, 45)}`);
+  bench.pointer("up", 400, nine + 28);
+  bench.tapText("Save");
+  expect(timesOn(calendar, 31)).toEqual([[at(31, 9, 30), at(31, 9, 45)]]);
+});
+
+test("a quick drag on the hours scrolls them, and a tap makes an hour", () => {
+  const { bench, calendar } = open();
+  tapNth(bench, "31", 0);
+  const nine = hourTop(bench, 9);
+  // Dragged at once, as a finger scrolls: nothing is selected, even once
+  // the long press would have been over.
+  bench.drag([400, nine + 200], [400, nine + 100]);
+  bench.expire();
+  expect(hourTop(bench, 9)).toBeCloseTo(nine - 100, 0);
+  expect(bench.texts()).not.toContain("New Event");
+  expect(bench.texts().some((text) => text.includes("\u2013"))).toBe(false);
+  // A tap at 15:40 makes an event from 15:00 to 16:00, and the timer of
+  // its press, which fires after, changes nothing.
+  bench.tap(400, hourTop(bench, 15) + 32);
+  bench.expire();
+  expect(bench.texts()).toContain("New Event");
+  bench.tapText("Save");
+  expect(timesOn(calendar, 31)).toEqual([[at(31, 15), at(31, 16)]]);
+});
+
+test("in a week, a selection stays in its day, and ends at midnight", () => {
+  const { bench, calendar } = open();
+  const newYear = (hour: number) =>
+    instantOf({ year: 2027, month: 1, day: 1 }, { hour, minute: 0 }, ZONE);
+  calendar.create({
+    title: "Review",
+    time: {
+      kind: "timed",
+      start: newYear(15),
+      end: newYear(17),
+      timeZone: ZONE,
+    },
+  });
+  bench.tapText("Week");
+  const [thursday] = centerOf(bench, "Thu");
+  const [friday] = centerOf(bench, "Fri");
+  const three = hourTop(bench, 15);
+  // Over to Friday's column, and its event, the times still follow the
+  // pointer down Thursday's.
+  holdAndDrag(bench, [thursday, three + 5], [friday, three + 100]);
+  const range = `${clock(15, 0)} \u2013 ${clock(17, 15)}`;
+  expect(bench.texts()).toContain(range);
+  const [left] = bench.rectOf(range);
+  const half = (friday - thursday) / 2;
+  expect(left).toBeGreaterThan(thursday - half);
+  expect(left).toBeLessThan(thursday);
+  // Far below the hours, it ends at the end of the day.
+  bench.now += 50;
+  bench.pointer("move", friday, 5000);
+  expect(bench.texts()).toContain(`${clock(15, 0)} \u2013 ${clock(0, 0)}`);
+  bench.pointer("up", friday, 5000);
+  bench.tapText("Save");
+  expect(timesOn(calendar, 31)).toEqual([[at(31, 15), newYear(0)]]);
+});

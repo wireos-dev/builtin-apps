@@ -76,7 +76,9 @@ export type Msg =
       readonly date: DateString;
       readonly quarter: number;
     }
-  | { readonly kind: "releaseHours" }
+  | { readonly kind: "holdHours"; readonly press: number }
+  | { readonly kind: "dragHours"; readonly quarter: number }
+  | { readonly kind: "releaseHours"; readonly quarter: number }
   | { readonly kind: "cancelHours" }
   | { readonly kind: "editEvent"; readonly id: string }
   | { readonly kind: "title"; readonly text: string }
@@ -127,11 +129,16 @@ export const HOUR_HEIGHT = 48;
 const GUTTER = 64;
 const PAD = 12;
 const CHIP_HEIGHT = 16;
-/** The steps of the pickers in the sheet. */
+/** The steps of the pickers in the sheet, and of a range of hours
+ * selected by dragging. */
 const TIME_STEP = 15;
 /** How tall a quarter of an hour is, and how many a day has. */
 const QUARTER = (HOUR_HEIGHT * TIME_STEP) / 60;
 const QUARTERS = (24 * 60) / TIME_STEP;
+/** How long a press on a day's hours is held still before a drag
+ * selects hours instead of scrolling them. */
+export const LONG_PRESS_MS = 450;
+const SELECTION_BACKGROUND = rgba(0, 0x7a / 0xff, 1, 0.25);
 
 const FILL = { width: "fill", height: "fill" } as const;
 const FILL_WIDTH = { width: "fill", height: "fit" } as const;
@@ -165,11 +172,24 @@ function civilOf(minutes: number): { date: CivilDate; time: CivilTime } {
   };
 }
 
-/** A press on a day's hours: where it went down, in quarters of an
- * hour since the day's start. */
+/**
+ * A press on a day's hours: where it went down, in quarters of an hour
+ * since the day's start, and where it is. Held still long enough, it is
+ * `held`, and a drag then selects the quarters from `anchor` to `at`.
+ */
 interface Selection {
   readonly date: DateString;
   readonly anchor: number;
+  readonly at: number;
+  readonly held: boolean;
+  /** Tells this press from earlier ones, whose timers may still fire. */
+  readonly press: number;
+}
+
+/** The first quarter of a selection and the one after its last. */
+function rangeOf(selection: Selection): [number, number] {
+  const { anchor, at } = selection;
+  return [Math.min(anchor, at), Math.max(anchor, at) + 1];
 }
 
 export interface CalendarAppOptions {
@@ -190,6 +210,7 @@ export class CalendarApp implements App<Msg> {
   private atToday = true;
   private draft: Draft | undefined;
   private selection: Selection | undefined;
+  private presses = 0;
   private viewport: ViewportSize = [800, 600];
   readonly titleField = FieldId.create();
   readonly hours = ScrollId.create();
@@ -281,10 +302,31 @@ export class CalendarApp implements App<Msg> {
         commands.focusField(this.titleField);
         break;
       case "pressHours":
-        this.selection = { date: message.date, anchor: message.quarter };
+        this.presses += 1;
+        this.selection = {
+          date: message.date,
+          anchor: message.quarter,
+          at: message.quarter,
+          held: false,
+          press: this.presses,
+        };
+        commands.after(LONG_PRESS_MS, {
+          kind: "holdHours",
+          press: this.presses,
+        });
+        break;
+      case "holdHours":
+        if (this.selection?.press === message.press) {
+          this.selection = { ...this.selection, held: true };
+        }
+        break;
+      case "dragHours":
+        if (this.selection?.held) {
+          this.selection = { ...this.selection, at: message.quarter };
+        }
         break;
       case "releaseHours":
-        this.release(commands);
+        this.release(message.quarter, commands);
         break;
       case "cancelHours":
         this.selection = undefined;
@@ -326,17 +368,27 @@ export class CalendarApp implements App<Msg> {
     }
   }
 
-  /** Ends a press on a day's hours, a tap, which makes an event of an
-   * hour at the hour tapped. */
-  private release(commands: Commands<Msg>): void {
+  /** Ends a press on a day's hours: a tap makes an event of an hour at
+   * the hour tapped, and a selection one of the hours selected. */
+  private release(quarter: number, commands: Commands<Msg>): void {
     const selection = this.selection;
     this.selection = undefined;
     const day = selection && parseDate(selection.date);
     if (selection === undefined || day === undefined) {
       return;
     }
-    const hour = Math.floor((selection.anchor * TIME_STEP) / 60);
-    this.draft = this.newDraft(hour, day);
+    if (selection.held) {
+      const [first, last] = rangeOf({ ...selection, at: quarter });
+      const midnight = minutesOf(day, { hour: 0, minute: 0 });
+      this.draft = {
+        ...this.newDraft(undefined, day),
+        start: midnight + first * TIME_STEP,
+        end: midnight + last * TIME_STEP,
+      };
+    } else {
+      const hour = Math.floor((selection.anchor * TIME_STEP) / 60);
+      this.draft = this.newDraft(hour, day);
+    }
     commands.focusField(this.titleField);
   }
 
@@ -707,7 +759,7 @@ export class CalendarApp implements App<Msg> {
             {allDay.map((event) => this.allDayBar(event, DAY_FONT))}
           </Column>
         )}
-        <Scroll id={this.hours} sizing={FILL}>
+        <Scroll id={this.hours} held={this.isHeld()} sizing={FILL}>
           <Stack
             sizing={{ width: "fill", height: 24 * HOUR_HEIGHT }}
             horizontal="start"
@@ -718,6 +770,7 @@ export class CalendarApp implements App<Msg> {
               {this.hoursOf(this.shown)}
             </Row>
             {this.boxes(timed, this.shown, GUTTER, width - 4)}
+            {this.selectionBox(this.shown, GUTTER, width - 4)}
             {sameDate(this.shown, this.today()) &&
               this.nowLine(this.shown, GUTTER - 4, width + 4)}
           </Stack>
@@ -764,7 +817,7 @@ export class CalendarApp implements App<Msg> {
             ))}
           </Row>
         )}
-        <Scroll id={this.hours} sizing={FILL}>
+        <Scroll id={this.hours} held={this.isHeld()} sizing={FILL}>
           <Stack
             sizing={{ width: "fill", height: 24 * HOUR_HEIGHT }}
             horizontal="start"
@@ -778,6 +831,9 @@ export class CalendarApp implements App<Msg> {
             </Row>
             {days.flatMap((day, index) =>
               this.boxes(byDay[index]?.[1] ?? [], day, left(index), column),
+            )}
+            {days.map((day, index) =>
+              this.selectionBox(day, left(index), column),
             )}
             {today >= 0 &&
               this.nowLine(
@@ -850,8 +906,15 @@ export class CalendarApp implements App<Msg> {
     );
   }
 
+  /** Whether a press on the hours selects them, which holds them from
+   * scrolling. */
+  private isHeld(): boolean {
+    return this.selection?.held ?? false;
+  }
+
   /** The hours of `day`, a quarter of an hour at a time, with a line at
-   * the top of each hour: a tap makes an event then. */
+   * the top of each hour: a tap makes an event then, and a drag after a
+   * long press selects the hours of one. */
   private hoursOf(day: CivilDate): View<Msg> {
     const date = formatDate(day);
     return (
@@ -871,6 +934,56 @@ export class CalendarApp implements App<Msg> {
           </Column>
         ))}
       </Widget>
+    );
+  }
+
+  /** The hours selected on `day`, if any, as a translucent box with
+   * their times, `width` wide at `left`. */
+  private selectionBox(
+    day: CivilDate,
+    left: number,
+    width: number,
+  ): View<Msg> | false {
+    const selection = this.selection;
+    if (!selection?.held || selection.date !== formatDate(day)) {
+      return false;
+    }
+    const [first, last] = rangeOf(selection);
+    const time = (quarter: number) => {
+      const minutes = (quarter * TIME_STEP) % (24 * 60);
+      const at = { hour: Math.floor(minutes / 60), minute: minutes % 60 };
+      return formatTime(at, this.region);
+    };
+    // Nothing of it is hit, so that the hours under it are.
+    const through = { pointerTransparent: true } as const;
+    return (
+      <Stack
+        padding={{ left, top: first * QUARTER, right: 0, bottom: 0 }}
+        horizontal="start"
+        vertical="start"
+        style={through}
+      >
+        <Stack
+          padding={Insets.all(4)}
+          horizontal="start"
+          vertical="start"
+          sizing={{ width: width - 2, height: (last - first) * QUARTER - 2 }}
+          style={{
+            ...through,
+            backgroundColor: SELECTION_BACKGROUND,
+            cornerRadius: 4,
+            clipsChildren: true,
+          }}
+        >
+          <Label
+            font={{ ...CHIP_FONT, weight: 600 }}
+            color={EVENT_TEXT}
+            style={through}
+          >
+            {`${time(first)} \u2013 ${time(last)}`}
+          </Label>
+        </Stack>
+      </Stack>
     );
   }
 
@@ -1130,11 +1243,15 @@ export function layOut<T extends { top: number; bottom: number }>(
 /**
  * A day's hours, which lays out its children, its quarters of an hour,
  * in a column, and follows a press on them: it sends `pressHours` when
- * one goes down, and `releaseHours` or `cancelHours` when it ends.
+ * one goes down, `dragHours` when it moves to another quarter while the
+ * scroll view above is held, and `releaseHours` or `cancelHours` when it
+ * ends.
  *
  * Positions reach a widget through frames only, without the scroll
- * view's offset, so the quarter pressed is the child the display found
- * under the pointer.
+ * view's offset, so the quarter under the pointer is the child the
+ * display found there. Over anything else, such as another day or an
+ * event, it is worked out from the offsets the quarters found so far
+ * allow, which, while the content is held, do not change.
  */
 class HoursPad implements WidgetView<Msg> {
   date: DateString;
@@ -1142,6 +1259,11 @@ class HoursPad implements WidgetView<Msg> {
   /** The quarter that each child's root layer is. */
   private quarters = new Map<LayerId, number>();
   private pointerId: number | undefined;
+  /** The quarter last sent. */
+  private quarter = 0;
+  /** The least and the most the content can be scrolled by, as far as
+   * the quarters found under the pointer say. */
+  private offsets: [number, number] = [-Infinity, Infinity];
 
   constructor(date: DateString) {
     this.date = date;
@@ -1172,6 +1294,25 @@ class HoursPad implements WidgetView<Msg> {
     return undefined;
   }
 
+  /** The quarter under the pointer. */
+  private quarterAt(cx: EventCx<Msg>, event: WidgetPointer): number {
+    const { y } = event;
+    const found = this.found(cx, event.layer);
+    if (found !== undefined) {
+      // The content is scrolled so that `y` is within the quarter.
+      const [least, most] = this.offsets;
+      const [from, to] = [found * QUARTER - y, (found + 1) * QUARTER - y];
+      this.offsets =
+        from >= most || to <= least
+          ? [from, to]
+          : [Math.max(least, from), Math.min(most, to)];
+      return found;
+    }
+    const [least, most] = this.offsets;
+    const quarter = Math.floor((y + (least + most) / 2) / QUARTER);
+    return Math.min(Math.max(quarter, 0), QUARTERS - 1);
+  }
+
   pointer(cx: EventCx<Msg>, event: WidgetPointer): Response {
     const { phase } = event;
     if (phase === "down") {
@@ -1180,14 +1321,22 @@ class HoursPad implements WidgetView<Msg> {
         return "ignored";
       }
       this.pointerId = event.pointerId;
+      this.offsets = [-Infinity, Infinity];
+      this.quarter = this.quarterAt(cx, event);
       cx.send({ kind: "pressHours", date: this.date, quarter });
       return "capture";
     }
     if (event.pointerId !== this.pointerId) {
       return "ignored";
     }
-    if (phase === "up") {
-      cx.send({ kind: "releaseHours" });
+    if (phase === "move") {
+      const quarter = this.quarterAt(cx, event);
+      if (quarter !== this.quarter) {
+        this.quarter = quarter;
+        cx.send({ kind: "dragHours", quarter });
+      }
+    } else if (phase === "up") {
+      cx.send({ kind: "releaseHours", quarter: this.quarterAt(cx, event) });
       this.pointerId = undefined;
     } else if (phase === "cancel") {
       cx.send({ kind: "cancelHours" });
