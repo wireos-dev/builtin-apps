@@ -133,6 +133,14 @@ export class Calendar {
     return this.store.get(id);
   }
 
+  /** Throws the `CalendarError` that `create` would for `input`, and
+   * changes nothing. */
+  validate(input: NewEvent): void {
+    checkTitle(input.title);
+    checkNotes(input.notes ?? "");
+    checkTime(input.time);
+  }
+
   create(input: NewEvent): CalendarEvent {
     const now = this.now();
     const event: CalendarEvent = {
@@ -148,18 +156,24 @@ export class Calendar {
     return event;
   }
 
-  update(id: string, patch: EventPatch): CalendarEvent {
+  /** The event `id` as `update` would leave it, without changing it;
+   * throws the `CalendarError` that `update` would. */
+  patched(id: string, patch: EventPatch): CalendarEvent {
     const event = this.store.get(id);
     if (event === undefined) {
       throw new CalendarError("notFound", `there is no event ${id}`);
     }
-    const updated: CalendarEvent = {
+    return {
       ...event,
       title: patch.title === undefined ? event.title : checkTitle(patch.title),
       notes: patch.notes === undefined ? event.notes : checkNotes(patch.notes),
       time: patch.time === undefined ? event.time : checkTime(patch.time),
       updated: this.now(),
     };
+  }
+
+  update(id: string, patch: EventPatch): CalendarEvent {
+    const updated = this.patched(id, patch);
     this.store.put(updated);
     this.changed("updated", id);
     return updated;

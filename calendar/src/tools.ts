@@ -1,10 +1,23 @@
 // The calendar's operations as MCP tools, for an AI agent that reaches
 // the calendar through the system (WireOS's design decision 30). The
 // arguments are checked against each tool's schema before its handler
-// runs, and again by the calendar itself.
+// runs, and again by the calendar itself. A tool that changes the
+// calendar asks the user first, once its arguments are found valid.
 
 import { McpServer, type ObjectSchema, ToolError } from "wireos/mcp";
-import { isTimeZone } from "../../shared/src/dates.ts";
+import type { Confirm, Question } from "../../shared/src/confirm.ts";
+import {
+  type CivilDate,
+  civilAt,
+  isTimeZone,
+  parseDate,
+} from "../../shared/src/dates.ts";
+import {
+  type Region,
+  formatDay,
+  formatTime,
+  regionOf,
+} from "../../shared/src/region.ts";
 import { fitted, shownNotes } from "../../shared/src/results.ts";
 import {
   type CalendarEvent,
@@ -175,8 +188,58 @@ function reported<T>(operation: () => T): T {
   }
 }
 
+/** When an event is, as the user reads it where `region` says. */
+export function whenOf(time: EventTime, region: Region): string {
+  const day = (date: CivilDate) =>
+    formatDay(date, region, {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+    });
+  if (time.kind === "allDay") {
+    const [first, last] = [parseDate(time.startDate), parseDate(time.endDate)];
+    if (first === undefined || last === undefined) {
+      return `${time.startDate} – ${time.endDate}`;
+    }
+    return time.startDate === time.endDate
+      ? `${day(first)}, all day`
+      : `${day(first)} – ${day(last)}`;
+  }
+  const [start, end] = [
+    civilAt(time.start, region.timeZone),
+    civilAt(time.end, region.timeZone),
+  ];
+  const from = `${day(start.date)}, ${formatTime(start.time, region)}`;
+  const sameDay = day(start.date) === day(end.date);
+  return `${from} – ${sameDay ? "" : `${day(end.date)}, `}${formatTime(end.time, region)}`;
+}
+
+/** What the calendar's tools need beyond the calendar. */
+export interface CalendarToolsOptions {
+  /** Asks the user before a change; without it, changes are made at
+   * once. */
+  readonly confirm?: Confirm;
+  /** Where the user is, for the days and times of a question. */
+  readonly region?: () => Region;
+}
+
 /** An MCP server with the calendar's tools. */
-export function calendarTools(calendar: Calendar, version: string): McpServer {
+export function calendarTools(
+  calendar: Calendar,
+  version: string,
+  options: CalendarToolsOptions = {},
+): McpServer {
+  const region = options.region ?? (() => regionOf());
+  const lines = (event: { title: string; time: EventTime }) => [
+    event.title,
+    whenOf(event.time, region()),
+  ];
+  /** Asks `question`, and throws if the user declines `what`. */
+  const confirmed = async (question: Question, what: string) => {
+    if (options.confirm !== undefined && !(await options.confirm(question))) {
+      throw new ToolError(`The user declined: ${what}`);
+    }
+  };
   return new McpServer({
     name: "calendar",
     version,
@@ -253,22 +316,30 @@ export function calendarTools(calendar: Calendar, version: string): McpServer {
           destructiveHint: false,
           idempotentHint: false,
         },
+        asksUser: true,
       },
-      (args) => {
+      async (args) => {
         const { title, notes } = args as { title: string; notes?: string };
         const time = timeOf(args);
         if (time === undefined) {
           throw new ToolError("give start, or startDate");
         }
-        return shown(
-          reported(() =>
-            calendar.create({
-              title,
-              time,
-              ...(notes === undefined ? {} : { notes }),
-            }),
-          ),
+        const input = {
+          title,
+          time,
+          ...(notes === undefined ? {} : { notes }),
+        };
+        reported(() => calendar.validate(input));
+        await confirmed(
+          {
+            title: "Add this event?",
+            details: lines(input),
+            confirm: "Add",
+            destructive: false,
+          },
+          `add the event ${JSON.stringify(title)}`,
         );
+        return shown(reported(() => calendar.create(input)));
       },
     )
     .tool(
@@ -287,8 +358,9 @@ export function calendarTools(calendar: Calendar, version: string): McpServer {
           destructiveHint: true,
           idempotentHint: true,
         },
+        asksUser: true,
       },
-      (args) => {
+      async (args) => {
         const { id, title, notes } = args as {
           id: string;
           title?: string;
@@ -300,6 +372,27 @@ export function calendarTools(calendar: Calendar, version: string): McpServer {
           ...(notes === undefined ? {} : { notes }),
           ...(time === undefined ? {} : { time }),
         };
+        const changed = reported(() => calendar.patched(id, patch));
+        // The event is there, or patched would have thrown.
+        const event = calendar.get(id) ?? changed;
+        const was = whenOf(event.time, region());
+        const when = whenOf(changed.time, region());
+        const details = [
+          changed.title === event.title
+            ? event.title
+            : `${event.title} → ${changed.title}`,
+          ...(was === when ? [when] : [was, `→ ${when}`]),
+          ...(changed.notes === event.notes ? [] : ["New notes"]),
+        ];
+        await confirmed(
+          {
+            title: "Change this event?",
+            details,
+            confirm: "Save",
+            destructive: false,
+          },
+          `change the event ${JSON.stringify(event.title)}`,
+        );
         return shown(reported(() => calendar.update(id, patch)));
       },
     )
@@ -318,9 +411,23 @@ export function calendarTools(calendar: Calendar, version: string): McpServer {
           destructiveHint: true,
           idempotentHint: true,
         },
+        asksUser: true,
       },
-      (args) => {
+      async (args) => {
         const { id } = args as { id: string };
+        const event = calendar.get(id);
+        if (event === undefined) {
+          throw new ToolError(`there is no event ${id}`);
+        }
+        await confirmed(
+          {
+            title: "Delete this event?",
+            details: lines(event),
+            confirm: "Delete",
+            destructive: true,
+          },
+          `delete the event ${JSON.stringify(event.title)}`,
+        );
         if (!calendar.delete(id)) {
           throw new ToolError(`there is no event ${id}`);
         }

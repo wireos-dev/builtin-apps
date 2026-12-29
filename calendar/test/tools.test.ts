@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
-import { PROTOCOL_VERSION } from "wireos/mcp";
+import { ASKS_USER_KEY, PROTOCOL_VERSION } from "wireos/mcp";
+import { type Question, Questions } from "../../shared/src/confirm.ts";
+import { formatTime, regionOf } from "../../shared/src/region.ts";
 import { Calendar } from "../src/events.ts";
 import { SqliteEventStore } from "../src/store.ts";
 import { calendarTools } from "../src/tools.ts";
@@ -9,12 +11,29 @@ const META = {
   "io.modelcontextprotocol/clientCapabilities": {},
 };
 
-function setUp() {
+const REGION = regionOf({
+  timeZone: "Asia/Taipei",
+  locale: "en-US",
+  hourCycle: 12,
+});
+
+const time = (hour: number) => formatTime({ hour, minute: 0 }, REGION);
+
+/** The calendar and its tools, which ask `confirm`: by default, one that
+ * says yes to all and keeps what it was asked. */
+function setUp(confirm?: (question: Question) => Promise<boolean>) {
   let id = 0;
   const calendar = new Calendar(new SqliteEventStore(":memory:"), {
     newId: () => `00000000-0000-4000-8000-${String(++id).padStart(12, "0")}`,
   });
-  const server = calendarTools(calendar, "0.7.0");
+  const asked: Question[] = [];
+  const server = calendarTools(calendar, "0.7.0", {
+    confirm: async (question) => {
+      asked.push(question);
+      return confirm === undefined ? true : confirm(question);
+    },
+    region: () => REGION,
+  });
   /** Calls the tool `name`, and returns its result. */
   const call = async (name: string, args: Record<string, unknown>) => {
     const response = (await server.handle({
@@ -31,8 +50,11 @@ function setUp() {
     };
     return response.result;
   };
-  return { calendar, server, call };
+  return { calendar, server, call, asked };
 }
+
+/** Lets what waits on promises run. */
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 test("the tools are listed with their schemas", async () => {
   const { server } = setUp();
@@ -111,7 +133,7 @@ test("an agent makes, lists, finds, changes, and deletes events", async () => {
 });
 
 test("what the calendar refuses is told to the agent", async () => {
-  const { call } = setUp();
+  const { call, asked } = setUp();
   const refusal = async (name: string, args: Record<string, unknown>) => {
     const result = await call(name, args);
     expect(result.isError, `${name} ${JSON.stringify(args)}`).toBe(true);
@@ -164,6 +186,95 @@ test("what the calendar refuses is told to the agent", async () => {
   expect(await refusal("delete_event", { id: "not a uuid" })).toContain(
     "invalid arguments",
   );
+  // Nothing is asked of the user before the arguments are found valid.
+  expect(asked).toEqual([]);
+});
+
+test("the tools that change the calendar say that they ask the user", async () => {
+  const { server } = setUp();
+  const response = (await server.handle({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/list",
+    params: { _meta: META },
+  })) as { result: { tools: { name: string; _meta?: object }[] } };
+  const asking = response.result.tools
+    .filter((tool) => tool._meta?.[ASKS_USER_KEY as never] === true)
+    .map((tool) => tool.name);
+  expect(asking).toEqual(["create_event", "update_event", "delete_event"]);
+});
+
+test("nothing is made until the user says yes", async () => {
+  const questions = new Questions();
+  const { calendar, call } = setUp(questions.ask);
+  const made = call("create_event", {
+    title: "Lunch with Amy",
+    start: "2027-01-01T12:00:00+08:00",
+    timeZone: "Asia/Taipei",
+  });
+  await settled();
+  expect(questions.current).toEqual({
+    title: "Add this event?",
+    details: ["Lunch with Amy", `Fri, Jan 1, ${time(12)} – ${time(13)}`],
+    confirm: "Add",
+    destructive: false,
+  });
+  expect(calendar.search("Lunch")).toEqual([]);
+  questions.answer(true);
+  expect((await made).isError).toBe(false);
+  expect(calendar.search("Lunch")).toHaveLength(1);
+});
+
+test("what the user declines is not done, and the agent is told", async () => {
+  const { calendar, call, asked } = setUp(async () => false);
+  const declined = await call("create_event", {
+    title: "Trip",
+    startDate: "2027-01-01",
+    endDate: "2027-01-03",
+  });
+  expect(declined.isError).toBe(true);
+  expect(declined.content[0]?.text).toContain(
+    'The user declined: add the event "Trip"',
+  );
+  expect(calendar.search("Trip")).toEqual([]);
+  expect(asked[0]?.details).toEqual(["Trip", "Fri, Jan 1 – Sun, Jan 3"]);
+
+  const { id } = calendar.create({
+    title: "Standup",
+    time: { kind: "allDay", startDate: "2027-01-04", endDate: "2027-01-04" },
+  });
+  const changed = await call("update_event", {
+    id,
+    title: "Retro",
+    startDate: "2027-01-05",
+  });
+  expect(changed.content[0]?.text).toContain("declined");
+  expect(asked[1]).toEqual({
+    title: "Change this event?",
+    details: [
+      "Standup → Retro",
+      "Mon, Jan 4, all day",
+      "→ Tue, Jan 5, all day",
+    ],
+    confirm: "Save",
+    destructive: false,
+  });
+  const deleted = await call("delete_event", { id });
+  expect(deleted.content[0]?.text).toContain("declined");
+  expect(asked[2]).toEqual({
+    title: "Delete this event?",
+    details: ["Standup", "Mon, Jan 4, all day"],
+    confirm: "Delete",
+    destructive: true,
+  });
+  expect(calendar.get(id)).toMatchObject({ title: "Standup" });
+});
+
+test("reading the calendar asks nothing", async () => {
+  const { call, asked } = setUp(async () => false);
+  await call("list_events", { from: "2027-01-01", to: "2027-01-07" });
+  await call("search_events", { text: "lunch" });
+  expect(asked).toEqual([]);
 });
 
 test("a long list is cut to fit, and says so", async () => {
