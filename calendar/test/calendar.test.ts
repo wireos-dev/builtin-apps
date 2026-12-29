@@ -188,3 +188,100 @@ test("overlapping events are put side by side", () => {
     [200, 0, 1],
   ]);
 });
+
+test("an all-day event is edited from its day, and can be given times", () => {
+  const { bench, calendar } = open();
+  const trip = calendar.create({
+    title: "Trip",
+    time: { kind: "allDay", startDate: "2026-12-30", endDate: "2026-12-31" },
+  });
+  tapNth(bench, "30", 1);
+  // All-day events are listed above the hours.
+  const [, tripTop] = bench.rectOf(" Trip");
+  const [, firstHourTop] = bench.rectOf(time(9));
+  expect(tripTop).toBeLessThan(firstHourTop);
+  bench.tapText(" Trip");
+  expect(bench.texts()).toContain("Edit Event");
+  // Without times the sheet has a day picker for each end and no clock.
+  const arrows = () => bench.texts().filter((text) => text === "›").length;
+  expect(arrows()).toBe(1 + 2);
+  bench.tapText("All-day");
+  // Turned off, it starts at 9:00 on its first day and ends at 10:00 on
+  // its last.
+  expect(arrows()).toBe(1 + 4);
+  expect(bench.texts()).toContain("Wed, Dec 30");
+  expect(bench.texts()).toContain("Thu, Dec 31");
+  bench.tapText("Save");
+  expect(calendar.get(trip.id)).toMatchObject({
+    title: "Trip",
+    time: { kind: "timed", start: at(30, 9), end: at(31, 10), timeZone: ZONE },
+  });
+});
+
+/** An hour on the clock as the US writes it, with ICU's space. */
+function time(hour: number): string {
+  return `${((hour + 11) % 12) + 1}:00${spaceBeforeAm()}${hour < 12 ? "AM" : "PM"}`;
+}
+
+test("an edit that is cancelled leaves the event as it was", () => {
+  const { bench, calendar } = open();
+  const standup = calendar.create({
+    title: "Standup",
+    time: {
+      kind: "timed",
+      start: at(29, 9),
+      end: at(29, 9, 30),
+      timeZone: ZONE,
+    },
+  });
+  tapNth(bench, "29", 1);
+  bench.tapText("Standup");
+  bench.typeInto("Standup", "Retro");
+  tapNth(bench, "›", 2);
+  // A tap inside the sheet, not on a control, keeps it open.
+  bench.tapText("Starts");
+  expect(bench.texts()).toContain("Edit Event");
+  bench.tapText("Cancel");
+  expect(bench.texts()).not.toContain("Edit Event");
+  expect(calendar.get(standup.id)).toEqual(standup);
+  // So does a tap on the dimmed day around the sheet.
+  bench.tapText("Standup");
+  bench.typeInto("Standup", "Retro");
+  bench.tap(20, 680);
+  expect(bench.texts()).not.toContain("Edit Event");
+  expect(calendar.get(standup.id)).toEqual(standup);
+});
+
+test("a title that is too long is refused, and the sheet says why", () => {
+  const { bench, calendar } = open();
+  bench.tapText("+");
+  bench.typeInto("Title", "x".repeat(1025));
+  bench.tapText("Save");
+  expect(bench.texts()).toContain("New Event");
+  expect(bench.texts()).toContain("a title is text of at most 1024 characters");
+  expect(calendar.listDays("2026-12-29", "2026-12-29", ZONE)).toEqual([]);
+  // Any change clears the error, and a shorter title is saved.
+  bench.typeInto("x".repeat(1025), "x".repeat(1024));
+  expect(bench.texts()).not.toContain(
+    "a title is text of at most 1024 characters",
+  );
+  bench.tapText("Save");
+  expect(bench.texts()).not.toContain("New Event");
+  expect(calendar.listDays("2026-12-29", "2026-12-29", ZONE).length).toBe(1);
+});
+
+test("an event made on another day starts at 9:00, or at the hour tapped", () => {
+  const { bench, calendar } = open();
+  tapNth(bench, "31", 0);
+  expect(bench.texts()).toContain("Thursday, December 31");
+  bench.tapText("+");
+  bench.tapText("Save");
+  bench.tapText(time(15));
+  expect(bench.texts()).toContain("New Event");
+  bench.tapText("Save");
+  expect(
+    calendar
+      .listDays("2026-12-31", "2026-12-31", ZONE)
+      .map((event) => (event.time as { start: number }).start),
+  ).toEqual([at(31, 9), at(31, 15)]);
+});
