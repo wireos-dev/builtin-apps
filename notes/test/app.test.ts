@@ -158,6 +158,24 @@ function pressTool(bench: Bench, text: string) {
   bench.pointer("up", x + width / 2, y + height / 2);
 }
 
+test("a second tool works while the editor has not the focus back", () => {
+  const { bench, notes } = open();
+  const [folder] = notes.folders();
+  notes.createNote(folder?.id ?? "", "# Trip\npassport");
+  bench.sync();
+  bench.tapText("Trip");
+  bench.typeInto(editor(bench).layer, "# Trip\npassport\nshirt");
+  // The display has not given the editor the focus back after the
+  // first command when the second tool is pressed: the toolbar shows
+  // for the press on it, and must not go away under it.
+  pressTool(bench, "B");
+  pressTool(bench, "I");
+  expect(bench.fieldCommands()).toEqual([
+    [editor(bench).layer, "Bold"],
+    [editor(bench).layer, "Italic"],
+  ]);
+});
+
 test("the toolbar shows only while the note is edited", () => {
   const { bench, notes } = open();
   const [folder] = notes.folders();
