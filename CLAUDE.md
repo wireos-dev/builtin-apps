@@ -41,7 +41,10 @@ first the calculator. Apps that only show what ViewWire can do belong in
   run `scripts/bump-world.sh` in `wireos`.
 - `wireos` builds, checks, and cleans every repository through three
   scripts: `scripts/build.sh DIR`, which puts each app's program in
-  `DIR/bin` under the name the launcher's registry has for it;
+  `DIR/bin` under the name the launcher's registry has for it, and the
+  declaration of its settings, the app's `settings.json`, if it has
+  one, in `DIR/settings/PROGRAM.json`
+  ([WireOS's unified settings](https://github.com/wireos-dev/wireos/blob/main/docs/unified-settings.md));
   `scripts/check.sh`; and `scripts/clean.sh`. Keep their names and
   arguments, and add a new app to the list in `scripts/typescript.sh`.
   They use the ViewWire in `VIEWWIRE_DIR`, and need Bun.
