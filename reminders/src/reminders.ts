@@ -7,6 +7,7 @@ import {
   type DateString,
   isTimeZone,
   parseDate,
+  startOfDay,
 } from "../../shared/src/dates.ts";
 
 /** When a reminder is due: on a day, wherever the user is, or at an
@@ -170,9 +171,14 @@ export class Reminders {
   /**
    * The reminders, those not completed first: by when they are due, the
    * ones without a day last, then by when they were made. Completed ones
-   * follow, the latest first, if `includeCompleted`.
+   * follow, the latest first, if `includeCompleted`. A reminder due on
+   * a day is due when that day starts in `timeZone`, where the user is.
    */
-  list(includeCompleted = false): Reminder[] {
+  list(includeCompleted = false, timeZone = "UTC"): Reminder[] {
+    if (!isTimeZone(timeZone)) {
+      throw new ReminderError("invalid", `no time zone ${timeZone}`);
+    }
+    const dueKey = (reminder: Reminder) => dueAt(reminder, timeZone);
     const all = this.store.all();
     const open = all.filter((reminder) => reminder.completed === null);
     const done = all
@@ -192,7 +198,7 @@ export class Reminders {
   alarms(after: number, until: number): Reminder[] {
     return this.store
       .alarms(after, until)
-      .sort((a, b) => dueKey(a) - dueKey(b));
+      .sort((a, b) => dueAt(a, "UTC") - dueAt(b, "UTC"));
   }
 
   search(text: string, limit = 50): Reminder[] {
@@ -221,13 +227,19 @@ export class Reminders {
   }
 }
 
-/** When a reminder is due, for sorting: a day as its UTC midnight. */
-function dueKey(reminder: Reminder): number {
+/** When a reminder is due, for sorting: a day as when it starts in
+ * `timeZone`. */
+function dueAt(reminder: Reminder, timeZone: string): number {
   const { due } = reminder;
   if (due === null) {
     return Number.MAX_SAFE_INTEGER;
   }
-  return due.kind === "time" ? due.at : Date.parse(`${due.date}T00:00:00Z`);
+  if (due.kind === "time") {
+    return due.at;
+  }
+  // Every day was checked when it was stored.
+  const date = parseDate(due.date) ?? { year: 1970, month: 1, day: 1 };
+  return startOfDay(date, timeZone);
 }
 
 function checkText(text: unknown, max: number, what: string): string {

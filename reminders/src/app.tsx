@@ -357,7 +357,7 @@ export class RemindersApp implements App<Msg> {
   }
 
   view(): View<Msg> {
-    const list = this.reminders.list(this.showCompleted);
+    const list = this.reminders.list(this.showCompleted, this.zone);
     return (
       <Stack sizing={FILL} style={{ backgroundColor: WHITE }}>
         <Column sizing={FILL} gap={10} padding={Insets.all(16)}>

@@ -85,6 +85,39 @@ test("the list is by when each is due, those due on no day last", () => {
   expect(reminders.list(true).at(-1)?.title).toBe("Done");
 });
 
+test("a day is listed as it starts where the user is", () => {
+  const { reminders } = make();
+  const zone = "America/Los_Angeles";
+  reminders.create({
+    title: "Wednesday",
+    due: { kind: "date", date: "2026-12-30" },
+  });
+  // 17:00 on Tuesday in Los Angeles, which is Wednesday in UTC.
+  reminders.create({
+    title: "Tuesday evening",
+    due: {
+      kind: "time",
+      at: Date.parse("2026-12-30T01:00:00Z"),
+      timeZone: zone,
+    },
+  });
+  // 08:00 on Wednesday in Los Angeles.
+  reminders.create({
+    title: "Wednesday morning",
+    due: {
+      kind: "time",
+      at: Date.parse("2026-12-30T16:00:00Z"),
+      timeZone: zone,
+    },
+  });
+  expect(reminders.list(false, zone).map((r) => r.title)).toEqual([
+    "Tuesday evening",
+    "Wednesday",
+    "Wednesday morning",
+  ]);
+  expect(() => reminders.list(false, "Nowhere")).toThrow("no time zone");
+});
+
 test("alarms go off for open reminders due at a time", () => {
   const { reminders } = make();
   const due = (at: number, alarm = true) =>
