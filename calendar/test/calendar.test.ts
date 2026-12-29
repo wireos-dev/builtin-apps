@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { GLOSS_LENS_STRENGTH } from "viewwire";
 import { Capabilities_HourCycle } from "viewwire/protocol";
 import { BENCH_CAPABILITIES, Bench } from "viewwire/testing";
 import { instantOf } from "../../shared/src/dates.ts";
@@ -44,6 +45,20 @@ test("it starts on this month, with nothing in it", () => {
     texts.slice(texts.indexOf("Sat") + 1, texts.indexOf("Sat") + 3),
   ).toEqual(["29", "30"]);
   expect(texts.at(-1)).toBe("9");
+});
+
+test("the button that makes an event is the one under glass", () => {
+  const { bench } = open();
+  const glass = bench.display
+    .offscreens(bench.now)
+    .filter((one) => one.lens === GLOSS_LENS_STRENGTH);
+  expect(glass.length).toBe(1);
+  const [x, y, width, height] = bench.rectOf("+");
+  const [left, top, right, bottom] = glass[0]?.rect ?? [];
+  expect(x).toBeGreaterThanOrEqual(left ?? NaN);
+  expect(y).toBeGreaterThanOrEqual(top ?? NaN);
+  expect(x + width).toBeLessThanOrEqual((left ?? NaN) + (right ?? NaN));
+  expect(y + height).toBeLessThanOrEqual((top ?? NaN) + (bottom ?? NaN));
 });
 
 test("a new event is made in the sheet and shown on its day", () => {

@@ -117,6 +117,8 @@ const SELECTED = {
   text: WHITE,
 };
 const DANGER = { ...STEP, text: RED };
+/** The button that makes an event, the one on the screen under glass. */
+const CREATE = SELECTED;
 const TOGGLE = { off: hex(0xe5e5ea), on: hex(0x34c759), knob: WHITE };
 
 const TITLE_FONT: Font = { size: 22, weight: 700 };
@@ -572,7 +574,7 @@ export class CalendarApp implements App<Msg> {
         <Button colors={BUTTON} onTap={{ kind: "next" }}>
           ›
         </Button>
-        <Button colors={BUTTON} onTap={{ kind: "newEvent" }}>
+        <Button colors={CREATE} gloss onTap={{ kind: "newEvent" }}>
           +
         </Button>
       </Row>
