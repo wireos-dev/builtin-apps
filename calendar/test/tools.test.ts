@@ -165,3 +165,29 @@ test("what the calendar refuses is told to the agent", async () => {
     "invalid arguments",
   );
 });
+
+test("a long list is cut to fit, and says so", async () => {
+  const { calendar, call } = setUp();
+  for (let i = 0; i < 40; i++) {
+    calendar.create({
+      title: `Meeting ${i}`,
+      notes: "n".repeat(5000),
+      time: { kind: "allDay", startDate: "2026-12-30", endDate: "2026-12-30" },
+    });
+  }
+  const listed = await call("list_events", {
+    from: "2026-12-30",
+    to: "2026-12-30",
+  });
+  const { events, more } = listed.structuredContent as {
+    events: { notes: string; notesLength: number }[];
+    more: boolean;
+  };
+  expect(more).toBe(true);
+  expect(events.length).toBeGreaterThan(1);
+  expect(events.length).toBeLessThan(40);
+  expect(events[0]).toMatchObject({ notesLength: 5000 });
+  expect(events[0]?.notes).toHaveLength(2000);
+  const found = await call("search_events", { text: "meeting", limit: 200 });
+  expect((found.structuredContent as { more: boolean }).more).toBe(true);
+});

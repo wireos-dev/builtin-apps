@@ -190,3 +190,22 @@ test("what the reminders refuse is told to the agent", async () => {
     "invalid arguments",
   );
 });
+
+test("a long list is cut to fit, and says so", async () => {
+  const { reminders, call } = setUp();
+  for (let i = 0; i < 40; i++) {
+    reminders.create({ title: `Task ${i}`, notes: "n".repeat(5000) });
+  }
+  const listed = await call("list_reminders", {});
+  const { reminders: shown, more } = listed.structuredContent as {
+    reminders: { notes: string; notesLength: number }[];
+    more: boolean;
+  };
+  expect(more).toBe(true);
+  expect(shown.length).toBeGreaterThan(1);
+  expect(shown.length).toBeLessThan(40);
+  expect(shown[0]).toMatchObject({ notesLength: 5000 });
+  expect(shown[0]?.notes).toHaveLength(2000);
+  const found = await call("search_reminders", { text: "task", limit: 200 });
+  expect((found.structuredContent as { more: boolean }).more).toBe(true);
+});

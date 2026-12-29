@@ -5,6 +5,7 @@
 
 import { McpServer, type ObjectSchema, ToolError } from "wireos/mcp";
 import { isTimeZone } from "../../shared/src/dates.ts";
+import { fitted, shownNotes } from "../../shared/src/results.ts";
 import {
   type CalendarEvent,
   CalendarError,
@@ -19,7 +20,10 @@ import {
 export interface ShownEvent {
   readonly id: string;
   readonly title: string;
+  /** Cut to `SHOWN_NOTES` characters. */
   readonly notes: string;
+  /** The length of the whole notes, when they are cut. */
+  readonly notesLength?: number;
   /** For a timed event: when it starts and ends, in UTC, and the time
    * zone it was made in. */
   readonly start?: string;
@@ -31,17 +35,28 @@ export interface ShownEvent {
 }
 
 function shown(event: CalendarEvent): ShownEvent {
-  const { id, title, notes, time } = event;
+  const { id, title, time } = event;
+  const notes = shownNotes(event.notes);
   return time.kind === "timed"
     ? {
         id,
         title,
-        notes,
+        ...notes,
         start: new Date(time.start).toISOString(),
         end: new Date(time.end).toISOString(),
         timeZone: time.timeZone,
       }
-    : { id, title, notes, startDate: time.startDate, endDate: time.endDate };
+    : { id, title, ...notes, startDate: time.startDate, endDate: time.endDate };
+}
+
+/** A result with as many of `events` as fit in a message, and whether
+ * any were left out. */
+function listed(events: readonly CalendarEvent[]): {
+  events: ShownEvent[];
+  more: boolean;
+} {
+  const { items, more } = fitted(events.map(shown));
+  return { events: items, more };
 }
 
 const ID = {
@@ -96,8 +111,13 @@ const EVENTS_OUT: ObjectSchema = {
       type: "array",
       items: { type: "object", additionalProperties: true },
     },
+    more: {
+      type: "boolean",
+      description:
+        "Whether events were left out to keep the result short: ask for fewer days.",
+    },
   },
-  required: ["events"],
+  required: ["events", "more"],
 };
 
 const HOUR = 60 * 60 * 1000;
@@ -192,9 +212,7 @@ export function calendarTools(calendar: Calendar, version: string): McpServer {
       (args) => {
         const { from, to } = args as { from: string; to: string };
         const zone = zoneOf(args);
-        return {
-          events: reported(() => calendar.listDays(from, to, zone)).map(shown),
-        };
+        return listed(reported(() => calendar.listDays(from, to, zone)));
       },
     )
     .tool(
@@ -216,7 +234,7 @@ export function calendarTools(calendar: Calendar, version: string): McpServer {
       },
       (args) => {
         const { text, limit } = args as { text: string; limit?: number };
-        return { events: calendar.search(text, limit).map(shown) };
+        return listed(calendar.search(text, limit));
       },
     )
     .tool(

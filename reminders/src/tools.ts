@@ -4,6 +4,7 @@
 // runs, and again by the reminders themselves.
 
 import { McpServer, type ObjectSchema, ToolError } from "wireos/mcp";
+import { fitted, shownNotes } from "../../shared/src/results.ts";
 import {
   type Due,
   MAX_NOTES_LENGTH,
@@ -28,12 +29,25 @@ export interface ShownReminder {
   readonly alarm: boolean;
   /** When it was completed, in UTC, or null. */
   readonly completed: string | null;
+  /** The length of the whole notes, when they are cut to `SHOWN_NOTES`
+   * characters. */
+  readonly notesLength?: number;
   readonly created: string;
   readonly updated: string;
 }
 
 function iso(time: number): string {
   return new Date(time).toISOString();
+}
+
+/** A result with as many of `found` as fit in a message, and whether
+ * any were left out. */
+function listed(found: readonly Reminder[]): {
+  reminders: ShownReminder[];
+  more: boolean;
+} {
+  const { items, more } = fitted(found.map(shown));
+  return { reminders: items, more };
 }
 
 function shown(reminder: Reminder): ShownReminder {
@@ -48,7 +62,7 @@ function shown(reminder: Reminder): ShownReminder {
   return {
     id,
     title,
-    notes,
+    ...shownNotes(notes),
     ...when,
     alarm,
     completed: completed === null ? null : iso(completed),
@@ -107,8 +121,12 @@ const REMINDERS_OUT: ObjectSchema = {
       type: "array",
       items: { type: "object", additionalProperties: true },
     },
+    more: {
+      type: "boolean",
+      description: "Whether reminders were left out to keep the result short.",
+    },
   },
-  required: ["reminders"],
+  required: ["reminders", "more"],
 };
 
 /** When a reminder is due, from the arguments, or `undefined` if they
@@ -186,11 +204,11 @@ export function remindersTools(
           includeCompleted?: boolean;
           timeZone?: string;
         };
-        return {
-          reminders: reported(() =>
+        return listed(
+          reported(() =>
             reminders.list(includeCompleted === true, timeZone ?? "UTC"),
-          ).map(shown),
-        };
+          ),
+        );
       },
     )
     .tool(
@@ -212,7 +230,7 @@ export function remindersTools(
       },
       (args) => {
         const { text, limit } = args as { text: string; limit?: number };
-        return { reminders: reminders.search(text, limit).map(shown) };
+        return listed(reminders.search(text, limit));
       },
     )
     .tool(
