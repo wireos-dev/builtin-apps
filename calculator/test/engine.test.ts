@@ -178,3 +178,22 @@ test("formats numbers at the edges of the readout", () => {
   expect(formatNumber(-0.000000001)).toBe("0");
   expect(formatNumber(-123.456)).toBe("-123.456");
 });
+
+test("a key the engine does not know is an error that keeps the readout", () => {
+  const engine = new Engine();
+  engine.press(key("4"));
+  // Keys come from the calculator's own buttons, so these are mistakes
+  // in the program, not in what the user does: they throw.
+  expect(() => engine.press({ kind: "digit", digit: 10 })).toThrow(
+    "not a digit: 10",
+  );
+  expect(() => engine.press({ kind: "digit", digit: 1.5 })).toThrow();
+  expect(() => engine.press({ kind: "sqrt" } as unknown as Key)).toThrow(
+    'unexpected {"kind":"sqrt"}',
+  );
+  expect(engine.readout).toBe("4");
+  // An operator it does not know fails when it is applied.
+  engine.press({ kind: "operator", operator: "power" as Operator });
+  engine.press(key("2"));
+  expect(() => engine.press(key("="))).toThrow('unexpected "power"');
+});
