@@ -48,17 +48,24 @@ import {
   type Region,
   formatDay,
   formatTime,
+  type RegionInput,
   regionOf,
   weekdayNames,
 } from "../../shared/src/region.ts";
 import { STEP, Stepper } from "../../shared/src/stepper.tsx";
 import { Tap } from "../../shared/src/tap.ts";
+import { Settings } from "wireos";
 import {
   type Calendar,
   CalendarError,
   type CalendarEvent,
   type EventTime,
 } from "./events.ts";
+import {
+  CALENDAR_SETTINGS,
+  type CalendarSettings,
+  withSettings,
+} from "./settings.ts";
 
 export type Msg =
   | { readonly kind: "previous" }
@@ -197,11 +204,16 @@ function rangeOf(selection: Selection): [number, number] {
 export interface CalendarAppOptions {
   /** The time now, in milliseconds since the Unix epoch. */
   readonly now?: () => number;
+  /** The user's settings of the calendar; the defaults without. */
+  readonly settings?: Settings<CalendarSettings>;
 }
 
 /** The calendar's screen over `calendar`'s events. */
 export class CalendarApp implements App<Msg> {
   private readonly now: () => number;
+  readonly settings: Settings<CalendarSettings>;
+  /** What the display last said of where the user is. */
+  private regionInput: RegionInput = {};
   private region: Region = regionOf();
   private instant: number;
   private mode: Mode = "month";
@@ -222,8 +234,21 @@ export class CalendarApp implements App<Msg> {
     options: CalendarAppOptions = {},
   ) {
     this.now = options.now ?? Date.now;
+    this.settings = options.settings ?? Settings.local(CALENDAR_SETTINGS);
+    this.region = this.regionNow();
     this.instant = this.now();
     this.shown = this.today();
+  }
+
+  /** Where the user is, as the display says, with the first day of the
+   * week and the hours as the user set them. */
+  private regionNow(): Region {
+    return regionOf(
+      withSettings(this.regionInput, {
+        firstDayOfWeek: this.settings.get("firstDayOfWeek"),
+        hourCycle: this.settings.get("hourCycle"),
+      }),
+    );
   }
 
   private today(): CivilDate {
@@ -233,10 +258,15 @@ export class CalendarApp implements App<Msg> {
   connect(send: (message: Msg) => void): void {
     // Changes made elsewhere, as by an agent, are shown at once.
     this.calendar.onChange(() => send({ kind: "changed" }));
+    this.settings.onChange(() => {
+      this.region = this.regionNow();
+      send({ kind: "changed" });
+    });
   }
 
   capabilitiesChanged(capabilities: Capabilities): void {
-    this.region = regionOf(capabilities.region);
+    this.regionInput = capabilities.region;
+    this.region = this.regionNow();
     if (this.atToday) {
       this.shown = this.today();
     }
@@ -424,7 +454,7 @@ export class CalendarApp implements App<Msg> {
       title: "",
       allDay: false,
       start: from,
-      end: from + 60,
+      end: from + this.settings.get("eventMinutes"),
       error: undefined,
     };
   }

@@ -1,0 +1,49 @@
+{
+  "app": "calendar",
+  "settings": [
+    {
+      "key": "firstDayOfWeek",
+      "title": "First Day of the Week",
+      "type": "string",
+      "enum": [
+        "region",
+        "monday",
+        "saturday",
+        "sunday"
+      ],
+      "enumTitles": [
+        "As the Region Says",
+        "Monday",
+        "Saturday",
+        "Sunday"
+      ],
+      "default": "region"
+    },
+    {
+      "key": "hourCycle",
+      "title": "Time Format",
+      "type": "string",
+      "enum": [
+        "region",
+        "12",
+        "24"
+      ],
+      "enumTitles": [
+        "As the Region Says",
+        "12-Hour",
+        "24-Hour"
+      ],
+      "default": "region"
+    },
+    {
+      "key": "eventMinutes",
+      "title": "New Event Length",
+      "description": "How long a new event lasts, in minutes.",
+      "type": "integer",
+      "minimum": 15,
+      "maximum": 240,
+      "step": 15,
+      "default": 60
+    }
+  ]
+}
