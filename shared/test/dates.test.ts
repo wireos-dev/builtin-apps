@@ -3,10 +3,14 @@ import {
   addDays,
   addMonths,
   civilAt,
+  dateAt,
+  daysBetween,
   formatDate,
   instantOf,
   isTimeZone,
   parseDate,
+  sameDate,
+  startOfDay,
   startOfWeek,
   weekday,
 } from "../src/dates.ts";
@@ -69,4 +73,43 @@ test("only real time zones are zones", () => {
   expect(isTimeZone("UTC")).toBe(true);
   expect(isTimeZone("Mars/Olympus")).toBe(false);
   expect(isTimeZone("")).toBe(false);
+});
+
+test("days between dates count calendar days, across years and leap days", () => {
+  expect(daysBetween(d("2026-12-29"), d("2027-01-05"))).toBe(7);
+  expect(daysBetween(d("2027-01-05"), d("2026-12-29"))).toBe(-7);
+  expect(daysBetween(d("2028-02-28"), d("2028-03-01"))).toBe(2);
+  expect(daysBetween(d("2026-02-28"), d("2026-03-01"))).toBe(1);
+  // A day that daylight saving time shortens is still one day.
+  expect(daysBetween(d("2026-03-08"), d("2026-03-09"))).toBe(1);
+  expect(sameDate(d("2026-12-29"), addDays(d("2026-12-28"), 1))).toBe(true);
+  expect(sameDate(d("2026-12-29"), d("2026-11-29"))).toBe(false);
+  expect(sameDate(d("2026-12-29"), d("2025-12-29"))).toBe(false);
+});
+
+test("the day at an instant depends on the zone", () => {
+  // 23:30 in UTC on New Year's Eve is already the new year in Taipei.
+  const instant = Date.UTC(2026, 11, 31, 23, 30);
+  expect(dateAt(instant, "UTC")).toEqual(d("2026-12-31"));
+  expect(dateAt(instant, "Asia/Taipei")).toEqual(d("2027-01-01"));
+  expect(dateAt(instant, "America/New_York")).toEqual(d("2026-12-31"));
+});
+
+test("a day starts at midnight, or when its first hour begins", () => {
+  expect(
+    new Date(startOfDay(d("2026-12-29"), "Asia/Taipei")).toISOString(),
+  ).toBe("2026-12-28T16:00:00.000Z");
+  // The day clocks spring forward still starts at midnight in New York,
+  // and is 23 hours long.
+  const zone = "America/New_York";
+  const short = startOfDay(d("2026-03-08"), zone);
+  expect(startOfDay(d("2026-03-09"), zone) - short).toBe(23 * 3_600_000);
+  // Sao Paulo moved its clocks from midnight to 01:00 on 2018-11-04, so
+  // that day had no midnight and began at 01:00.
+  const skipped = startOfDay(d("2018-11-04"), "America/Sao_Paulo");
+  expect(new Date(skipped).toISOString()).toBe("2018-11-04T03:00:00.000Z");
+  expect(civilAt(skipped, "America/Sao_Paulo")).toEqual({
+    date: d("2018-11-04"),
+    time: { hour: 1, minute: 0 },
+  });
 });
