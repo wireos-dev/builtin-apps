@@ -2,12 +2,20 @@ import { expect, test } from "bun:test";
 import { GLOSS_LENS_STRENGTH } from "viewwire";
 import { Capabilities_HourCycle } from "viewwire/protocol";
 import { BENCH_CAPABILITIES, Bench } from "viewwire/testing";
+import { PROTOCOL_VERSION } from "wireos/mcp";
+import { Questions } from "../../shared/src/confirm.ts";
 import { instantOf } from "../../shared/src/dates.ts";
+import { formatTime } from "../../shared/src/region.ts";
 import { CalendarApp, HOUR_HEIGHT, layOut } from "../src/calendar.tsx";
 import { Calendar } from "../src/events.ts";
 import { SqliteEventStore } from "../src/store.ts";
+import { calendarTools } from "../src/tools.ts";
 
 const ZONE = "Asia/Taipei";
+const MCP_META = {
+  "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
+  "io.modelcontextprotocol/clientCapabilities": {},
+};
 // Tuesday, 2026-12-29, 10:20 in Taipei.
 const NOW = instantOf(
   { year: 2026, month: 12, day: 29 },
@@ -644,4 +652,87 @@ test("in a week, a selection stays in its day, and ends at midnight", () => {
   bench.pointer("up", friday, 5000);
   bench.tapText("Save");
   expect(timesOn(calendar, 31)).toEqual([[at(31, 15), newYear(0)]]);
+});
+
+/** The color of what is filled under the text `text`, as of a button. */
+function fillUnder(bench: Bench, text: string): number[] | undefined {
+  const drawn = bench.draw();
+  const [x, y, width, height] = bench.rectOf(text);
+  const [cx, cy] = [x + width / 2, y + height / 2];
+  const index = drawn.findIndex(
+    (one) => one.kind === "text" && one.text === text,
+  );
+  return drawn
+    .slice(0, index)
+    .reverse()
+    .find(
+      ({ kind, rect: [left, top, w, h] = [0, 0, 0, 0] }) =>
+        kind === "fill" &&
+        cx >= left &&
+        cx <= left + w &&
+        cy >= top &&
+        cy <= top + h,
+    )?.color;
+}
+
+test("an agent's change is asked of the user first, over the calendar", async () => {
+  const questions = new Questions();
+  const now = () => NOW;
+  const calendar = new Calendar(new SqliteEventStore(":memory:"), { now });
+  const app = new CalendarApp(calendar, { now, questions });
+  const bench = new Bench(app, 800, 700);
+  bench.capabilities({
+    ...BENCH_CAPABILITIES,
+    timeZone: ZONE,
+    locale: "en-US",
+    hourCycle: Capabilities_HourCycle.HOUR_CYCLE_12,
+  });
+  const tools = calendarTools(calendar, "0.9.0", {
+    confirm: questions.ask,
+    region: () => app.userRegion,
+  });
+  const call = (name: string, args: Record<string, unknown>) =>
+    tools.handle({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name, arguments: args, _meta: MCP_META },
+    }) as Promise<{ result: { isError: boolean } }>;
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  const made = call("create_event", {
+    title: "Lunch with Amy",
+    start: "2026-12-31T12:00:00+08:00",
+    timeZone: ZONE,
+  });
+  await settled();
+  bench.sync();
+  const texts = bench.texts();
+  expect(texts).toContain("Add this event?");
+  expect(texts).toContain("Lunch with Amy");
+  const noon = formatTime({ hour: 12, minute: 0 }, app.userRegion);
+  const one = formatTime({ hour: 13, minute: 0 }, app.userRegion);
+  expect(texts).toContain(`Thu, Dec 31, ${noon} – ${one}`);
+  // A tap beside the card answers nothing.
+  bench.tap(10, 690);
+  expect(bench.texts()).toContain("Add this event?");
+  expect(calendar.search("Lunch")).toEqual([]);
+  bench.tapText("Add");
+  expect((await made).result.isError).toBe(false);
+  bench.sync();
+  expect(bench.texts()).not.toContain("Add this event?");
+  expect(calendar.search("Lunch")).toHaveLength(1);
+
+  const [event] = calendar.search("Lunch");
+  const deleted = call("delete_event", { id: event?.id });
+  await settled();
+  bench.sync();
+  expect(bench.texts()).toContain("Delete this event?");
+  const [red, green] = fillUnder(bench, "Delete") ?? [];
+  expect(red).toBeGreaterThan((green ?? 1) * 2);
+  bench.tapText("Cancel");
+  expect((await deleted).result.isError).toBe(true);
+  bench.sync();
+  expect(bench.texts()).not.toContain("Delete this event?");
+  expect(calendar.search("Lunch")).toHaveLength(1);
 });

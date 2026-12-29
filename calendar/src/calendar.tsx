@@ -1,5 +1,6 @@
-// The calendar's screen: a month of days, a week or a day of hours, and
-// the sheet an event is made and changed in.
+// The calendar's screen: a month of days, a week or a day of hours, the
+// sheet an event is made and changed in, and the question asked before
+// an AI agent changes the calendar.
 
 import {
   type App,
@@ -28,6 +29,7 @@ import {
   unreachable,
 } from "viewwire";
 import { views } from "viewwire/jsx";
+import { Questions } from "../../shared/src/confirm.ts";
 import {
   type CivilDate,
   type CivilTime,
@@ -52,6 +54,7 @@ import {
   regionOf,
   weekdayNames,
 } from "../../shared/src/region.ts";
+import { QuestionSheet } from "../../shared/src/question.tsx";
 import { STEP, Stepper } from "../../shared/src/stepper.tsx";
 import { Tap } from "../../shared/src/tap.ts";
 import { Settings } from "wireos";
@@ -99,6 +102,7 @@ export type Msg =
   | { readonly kind: "save" }
   | { readonly kind: "cancel" }
   | { readonly kind: "delete" }
+  | { readonly kind: "answer"; readonly yes: boolean }
   | { readonly kind: "ignore" }
   | { readonly kind: "changed" };
 
@@ -206,12 +210,16 @@ export interface CalendarAppOptions {
   readonly now?: () => number;
   /** The user's settings of the calendar; the defaults without. */
   readonly settings?: Settings<CalendarSettings>;
+  /** The questions the calendar's tools ask before a change, which the
+   * screen shows. */
+  readonly questions?: Questions;
 }
 
 /** The calendar's screen over `calendar`'s events. */
 export class CalendarApp implements App<Msg> {
   private readonly now: () => number;
   readonly settings: Settings<CalendarSettings>;
+  readonly questions: Questions;
   /** What the display last said of where the user is. */
   private regionInput: RegionInput = {};
   private region: Region = regionOf();
@@ -235,6 +243,7 @@ export class CalendarApp implements App<Msg> {
   ) {
     this.now = options.now ?? Date.now;
     this.settings = options.settings ?? Settings.local(CALENDAR_SETTINGS);
+    this.questions = options.questions ?? new Questions();
     this.region = this.regionNow();
     this.instant = this.now();
     this.shown = this.today();
@@ -251,6 +260,11 @@ export class CalendarApp implements App<Msg> {
     );
   }
 
+  /** Where the user is, as the screen shows days and times. */
+  get userRegion(): Region {
+    return this.region;
+  }
+
   private today(): CivilDate {
     return dateAt(this.instant, this.region.timeZone);
   }
@@ -262,6 +276,7 @@ export class CalendarApp implements App<Msg> {
       this.region = this.regionNow();
       send({ kind: "changed" });
     });
+    this.questions.onChange(() => send({ kind: "changed" }));
   }
 
   capabilitiesChanged(capabilities: Capabilities): void {
@@ -391,6 +406,9 @@ export class CalendarApp implements App<Msg> {
           this.calendar.delete(this.draft.id);
         }
         this.draft = undefined;
+        break;
+      case "answer":
+        this.questions.answer(message.yes);
         break;
       case "ignore":
       case "changed":
@@ -558,6 +576,14 @@ export class CalendarApp implements App<Msg> {
             ? this.weekView()
             : this.dayView()}
         {this.draft !== undefined && this.sheet(this.draft)}
+        {this.questions.current !== undefined && (
+          <QuestionSheet
+            question={this.questions.current}
+            width={Math.min(360, this.viewport[0] - 2 * PAD)}
+            onAnswer={(yes): Msg => ({ kind: "answer", yes })}
+            ignore={{ kind: "ignore" }}
+          />
+        )}
       </Stack>
     );
   }
