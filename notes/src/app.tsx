@@ -18,7 +18,7 @@ import {
   unreachable,
 } from "viewwire";
 import { views } from "viewwire/jsx";
-import type { MenuArea, MenuEntry } from "wireos";
+import { type MenuArea, type MenuEntry, Settings } from "wireos";
 import { civilAt, dateAt, sameDate } from "../../shared/src/dates.ts";
 import { Presses } from "../../shared/src/presses.ts";
 import { STEP } from "../../shared/src/stepper.tsx";
@@ -36,6 +36,7 @@ import {
   NotesError,
   headline,
 } from "./notes.ts";
+import { NOTES_SETTINGS, type NotesSettings, newNoteText } from "./settings.ts";
 
 export type Msg =
   | { readonly kind: "selectFolder"; readonly id: string }
@@ -97,8 +98,6 @@ export const NARROW = 720;
 /** How tall a row of the toolbar is, shown or not, so that the note
  * stays put when the toolbar shows. */
 const TOOLBAR_HEIGHT = 30;
-/** What a new note starts as: an empty title. */
-const NEW_NOTE = "# ";
 
 /** The editing commands, as the toolbar and the system menu show them. */
 const FORMAT: readonly [EditCommand, string, string][] = [
@@ -151,12 +150,15 @@ export interface NotesAppOptions {
   readonly now?: () => number;
   /** The system menu, if the app has one. */
   readonly menu?: MenuArea;
+  /** The user's settings of the notes; the defaults without. */
+  readonly settings?: Settings<NotesSettings>;
 }
 
 /** The notes' screen over `notes`. */
 export class NotesApp implements App<Msg> {
   private readonly now: () => number;
   private readonly menu: MenuArea | undefined;
+  readonly settings: Settings<NotesSettings>;
   private region: Region = regionOf();
   private width = 800;
   private folderId: string;
@@ -180,12 +182,20 @@ export class NotesApp implements App<Msg> {
   ) {
     this.now = options.now ?? Date.now;
     this.menu = options.menu;
+    this.settings = options.settings ?? Settings.local(NOTES_SETTINGS);
     this.folderId = notes.folders()[0]?.id ?? "";
     this.noteId = notes.listNotes(this.folderId)[0]?.id;
   }
 
+  /** The font of a note's body text, of the size the user set. */
+  bodyFont(): Font {
+    return { size: this.settings.get("fontSize") };
+  }
+
   connect(send: (message: Msg) => void): void {
     this.notes.onChange(() => send({ kind: "changed" }));
+    // The body text follows its size as the user moves it.
+    this.settings.onChange(() => send({ kind: "changed" }));
     if (this.menu !== undefined) {
       this.menu.onPicked((id) => send({ kind: "picked", id }));
       this.menu.set(SYSTEM_MENU).catch((error: unknown) => {
@@ -331,7 +341,8 @@ export class NotesApp implements App<Msg> {
   private newNote(commands: Commands<Msg>): void {
     this.leaveNote();
     this.query = "";
-    this.noteId = this.notes.createNote(this.folderId, NEW_NOTE).id;
+    const text = newNoteText(this.settings.get("newNoteStartsWith"));
+    this.noteId = this.notes.createNote(this.folderId, text).id;
     this.pane = "editor";
     commands.focusField(this.editor);
     // The display reports the focus too, but the toolbar need not wait.
@@ -681,7 +692,7 @@ export class NotesApp implements App<Msg> {
             id={this.editor}
             kind="rich"
             text={note.markdown}
-            font={{ size: 16 }}
+            font={this.bodyFont()}
             color={TEXT}
             padding={{ x: 4, y: 4 }}
             onChange={(text) => ({ kind: "edited", text })}

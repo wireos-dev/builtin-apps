@@ -1,0 +1,23 @@
+{
+  "app": "notes",
+  "settings": [
+    {
+      "key": "fontSize",
+      "title": "Text Size",
+      "description": "The size of a note's body text.",
+      "type": "integer",
+      "minimum": 12,
+      "maximum": 28,
+      "default": 16
+    },
+    {
+      "key": "newNoteStartsWith",
+      "title": "New Notes Start With",
+      "description": "What the first line of a new note is.",
+      "type": "string",
+      "enum": ["title", "heading", "body"],
+      "enumTitles": ["Title", "Heading", "Body"],
+      "default": "title"
+    }
+  ]
+}
