@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { Capabilities_HourCycle } from "viewwire/protocol";
 import { BENCH_CAPABILITIES, Bench } from "viewwire/testing";
 import { instantOf } from "../../shared/src/dates.ts";
-import { CalendarApp, layOut } from "../src/calendar.tsx";
+import { CalendarApp, HOUR_HEIGHT, layOut } from "../src/calendar.tsx";
 import { Calendar } from "../src/events.ts";
 import { SqliteEventStore } from "../src/store.ts";
 
@@ -14,15 +14,12 @@ const NOW = instantOf(
   ZONE,
 );
 
-function open(zone = ZONE): { bench: Bench; calendar: Calendar } {
-  const calendar = new Calendar(new SqliteEventStore(":memory:"), {
-    now: () => NOW,
-  });
-  const bench = new Bench(
-    new CalendarApp(calendar, { now: () => NOW }),
-    800,
-    700,
-  );
+function open(
+  zone = ZONE,
+  now = () => NOW,
+): { bench: Bench; calendar: Calendar } {
+  const calendar = new Calendar(new SqliteEventStore(":memory:"), { now });
+  const bench = new Bench(new CalendarApp(calendar, { now }), 800, 700);
   bench.capabilities({
     ...BENCH_CAPABILITIES,
     timeZone: zone,
@@ -284,4 +281,51 @@ test("an event made on another day starts at 9:00, or at the hour tapped", () =>
       .listDays("2026-12-31", "2026-12-31", ZONE)
       .map((event) => (event.time as { start: number }).start),
   ).toEqual([at(31, 9), at(31, 15)]);
+});
+
+test("a day with more events than fit says how many more it has", () => {
+  const { bench, calendar } = open();
+  for (const title of ["One", "Two", "Three", "Four", "Five", "Six"]) {
+    calendar.create({
+      title,
+      time: { kind: "allDay", startDate: "2026-12-31", endDate: "2026-12-31" },
+    });
+  }
+  bench.sync();
+  // A cell of a month 700 points tall has room for three lines: two
+  // events and the count of the rest.
+  expect(bench.texts()).toContain("+4 more");
+  expect(bench.texts()).toContain("Five");
+  expect(bench.texts()).not.toContain("Six");
+  // A taller screen has room for them all.
+  bench.resize(800, 1200);
+  expect(bench.texts()).not.toContain("+4 more");
+  expect(bench.texts()).toContain("Six");
+});
+
+test("at midnight the calendar moves on to the new day", () => {
+  let now = at(31, 23, 59);
+  const { bench } = open(ZONE, () => now);
+  expect(bench.tickInterval()).toBe(30_000);
+  expect(bench.texts()).toContain("December 2026");
+  now = at(31, 23, 59) + 60_000;
+  bench.tick();
+  expect(bench.texts()).toContain("January 2027");
+  // Once the user has gone to another month it stays there.
+  tapNth(bench, "‹", 0);
+  now += 86_400_000;
+  bench.tick();
+  expect(bench.texts()).toContain("December 2026");
+});
+
+test("Today in a day shows the hour it is now", () => {
+  const { bench } = open();
+  tapNth(bench, "31", 0);
+  // A day opens with 7:00 at the top, so that 8:00 shows below it.
+  const [, before] = bench.rectOf(time(10));
+  bench.tapText("Today");
+  expect(bench.texts()).toContain("Tuesday, December 29");
+  // Today opens with the hour before 10:20 at the top: two hours on.
+  const [, after] = bench.rectOf(time(10));
+  expect(before - after).toBeCloseTo(2 * HOUR_HEIGHT);
 });
