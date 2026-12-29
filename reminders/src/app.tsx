@@ -16,6 +16,7 @@ import {
   unreachable,
 } from "viewwire";
 import { views } from "viewwire/jsx";
+import { Settings } from "wireos";
 import {
   type CivilDate,
   type CivilTime,
@@ -42,6 +43,7 @@ import {
   ReminderError,
   type Reminders,
 } from "./reminders.ts";
+import { REMINDERS_SETTINGS, type RemindersSettings } from "./settings.ts";
 
 export type Msg =
   | { readonly kind: "newTitle"; readonly text: string }
@@ -122,6 +124,8 @@ function civilOf(minutes: number): { date: CivilDate; time: CivilTime } {
 
 export interface RemindersAppOptions {
   readonly now?: () => number;
+  /** The user's settings of the reminders; the defaults without. */
+  readonly settings?: Settings<RemindersSettings>;
 }
 
 /** The reminders' screen over `reminders`. */
@@ -129,7 +133,7 @@ export class RemindersApp implements App<Msg> {
   private readonly now: () => number;
   private region: Region = regionOf();
   private newTitle = "";
-  private showCompleted = false;
+  readonly settings: Settings<RemindersSettings>;
   private draft: Draft | undefined;
   private alerts: Alert[] = [];
   /** Until when alarms have been looked for. */
@@ -142,11 +146,19 @@ export class RemindersApp implements App<Msg> {
     options: RemindersAppOptions = {},
   ) {
     this.now = options.now ?? Date.now;
+    this.settings = options.settings ?? Settings.local(REMINDERS_SETTINGS);
     this.checked = this.now();
   }
 
   connect(send: (message: Msg) => void): void {
     this.reminders.onChange(() => send({ kind: "changed" }));
+    this.settings.onChange(() => send({ kind: "changed" }));
+  }
+
+  /** Whether completed reminders are listed: a setting of the user's,
+   * which the button sets as the Settings app does. */
+  private get showCompleted(): boolean {
+    return this.settings.get("showCompleted");
   }
 
   capabilitiesChanged(capabilities: Capabilities): void {
@@ -194,7 +206,11 @@ export class RemindersApp implements App<Msg> {
         break;
       }
       case "showCompleted":
-        this.showCompleted = message.on;
+        this.settings
+          .set("showCompleted", message.on)
+          .catch((error: unknown) => {
+            console.error(`reminders: the setting: ${String(error)}`);
+          });
         break;
       case "edit": {
         const reminder = this.reminders.get(message.id);

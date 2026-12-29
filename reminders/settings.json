@@ -1,0 +1,12 @@
+{
+  "app": "reminders",
+  "settings": [
+    {
+      "key": "showCompleted",
+      "title": "Show Completed",
+      "description": "Whether completed reminders are listed.",
+      "type": "boolean",
+      "default": false
+    }
+  ]
+}
