@@ -1,10 +1,14 @@
 // The reminders' operations as MCP tools, for an AI agent that reaches
 // the reminders through the system (WireOS's design decision 30). The
 // arguments are checked against each tool's schema before its handler
-// runs, and again by the reminders themselves.
+// runs, and again by the reminders themselves. A tool that changes the
+// reminders asks the user first, once its arguments are found valid.
 
 import { McpServer, type ObjectSchema, ToolError } from "wireos/mcp";
+import type { Confirm, Question } from "../../shared/src/confirm.ts";
+import { type Region, regionOf } from "../../shared/src/region.ts";
 import { fitted, shownNotes } from "../../shared/src/results.ts";
+import { dueText } from "./due.ts";
 import {
   type Due,
   MAX_NOTES_LENGTH,
@@ -166,11 +170,40 @@ function reported<T>(operation: () => T): T {
   }
 }
 
+/** What the reminders' tools need beyond the reminders. */
+export interface RemindersToolsOptions {
+  /** Asks the user before a change; without it, changes are made at
+   * once. */
+  readonly confirm?: Confirm;
+  /** Where the user is, for the days and times of a question. */
+  readonly region?: () => Region;
+  /** The time now, for "Today" and "Tomorrow". */
+  readonly now?: () => number;
+}
+
 /** An MCP server with the reminders' tools. */
 export function remindersTools(
   reminders: Reminders,
   version: string,
+  options: RemindersToolsOptions = {},
 ): McpServer {
+  const region = options.region ?? (() => regionOf());
+  const now = options.now ?? Date.now;
+  /** When `due` is, as the screen shows it. */
+  const when = (due: Due | null | undefined) =>
+    due === null || due === undefined
+      ? "No due date"
+      : dueText(due, region(), now())[0];
+  const lines = (reminder: { title: string; due?: Due | null }) => [
+    reminder.title,
+    when(reminder.due),
+  ];
+  /** Asks `question`, and throws if the user declines `what`. */
+  const confirmed = async (question: Question, what: string) => {
+    if (options.confirm !== undefined && !(await options.confirm(question))) {
+      throw new ToolError(`The user declined: ${what}`);
+    }
+  };
   return new McpServer({
     name: "reminders",
     version,
@@ -249,24 +282,32 @@ export function remindersTools(
           destructiveHint: false,
           idempotentHint: false,
         },
+        asksUser: true,
       },
-      (args) => {
+      async (args) => {
         const { title, notes, alarm } = args as {
           title: string;
           notes?: string;
           alarm?: boolean;
         };
         const due = dueOf(args);
-        return shown(
-          reported(() =>
-            reminders.create({
-              title,
-              ...(notes === undefined ? {} : { notes }),
-              ...(due === undefined ? {} : { due }),
-              ...(alarm === undefined ? {} : { alarm }),
-            }),
-          ),
+        const input = {
+          title,
+          ...(notes === undefined ? {} : { notes }),
+          ...(due === undefined ? {} : { due }),
+          ...(alarm === undefined ? {} : { alarm }),
+        };
+        reported(() => reminders.validate(input));
+        await confirmed(
+          {
+            title: "Add this reminder?",
+            details: lines(input),
+            confirm: "Add",
+            destructive: false,
+          },
+          `add the reminder ${JSON.stringify(title)}`,
         );
+        return shown(reported(() => reminders.create(input)));
       },
     )
     .tool(
@@ -295,8 +336,9 @@ export function remindersTools(
           destructiveHint: true,
           idempotentHint: true,
         },
+        asksUser: true,
       },
-      (args) => {
+      async (args) => {
         const { id, title, notes, noDue, alarm } = args as {
           id: string;
           title?: string;
@@ -317,6 +359,30 @@ export function remindersTools(
           ...(due === undefined ? {} : { due }),
           ...(alarm === undefined ? {} : { alarm }),
         };
+        const changed = reported(() => reminders.patched(id, patch));
+        // The reminder is there, or patched would have thrown.
+        const reminder = reminders.get(id) ?? changed;
+        const was = when(reminder.due);
+        const will = when(changed.due);
+        const details = [
+          changed.title === reminder.title
+            ? reminder.title
+            : `${reminder.title} → ${changed.title}`,
+          ...(was === will ? [will] : [was, `→ ${will}`]),
+          ...(changed.notes === reminder.notes ? [] : ["New notes"]),
+          ...(changed.alarm === reminder.alarm
+            ? []
+            : [changed.alarm ? "Alarm on" : "Alarm off"]),
+        ];
+        await confirmed(
+          {
+            title: "Change this reminder?",
+            details,
+            confirm: "Save",
+            destructive: false,
+          },
+          `change the reminder ${JSON.stringify(reminder.title)}`,
+        );
         return shown(reported(() => reminders.update(id, patch)));
       },
     )
@@ -342,9 +408,26 @@ export function remindersTools(
           destructiveHint: false,
           idempotentHint: true,
         },
+        asksUser: true,
       },
-      (args) => {
+      async (args) => {
         const { id, completed } = args as { id: string; completed?: boolean };
+        const reminder = reminders.get(id);
+        if (reminder === undefined) {
+          throw new ToolError(`there is no reminder ${id}`);
+        }
+        const done = completed !== false;
+        await confirmed(
+          {
+            title: done
+              ? "Complete this reminder?"
+              : "Mark this reminder not completed?",
+            details: lines(reminder),
+            confirm: done ? "Complete" : "Mark Not Completed",
+            destructive: false,
+          },
+          `${done ? "complete" : "reopen"} the reminder ${JSON.stringify(reminder.title)}`,
+        );
         return shown(
           reported(() => reminders.complete(id, completed !== false)),
         );
@@ -365,9 +448,23 @@ export function remindersTools(
           destructiveHint: true,
           idempotentHint: true,
         },
+        asksUser: true,
       },
-      (args) => {
+      async (args) => {
         const { id } = args as { id: string };
+        const reminder = reminders.get(id);
+        if (reminder === undefined) {
+          throw new ToolError(`there is no reminder ${id}`);
+        }
+        await confirmed(
+          {
+            title: "Delete this reminder?",
+            details: lines(reminder),
+            confirm: "Delete",
+            destructive: true,
+          },
+          `delete the reminder ${JSON.stringify(reminder.title)}`,
+        );
         if (!reminders.delete(id)) {
           throw new ToolError(`there is no reminder ${id}`);
         }

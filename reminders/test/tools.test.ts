@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
-import { PROTOCOL_VERSION } from "wireos/mcp";
+import { ASKS_USER_KEY, PROTOCOL_VERSION } from "wireos/mcp";
+import { type Question, Questions } from "../../shared/src/confirm.ts";
+import { formatTime, regionOf } from "../../shared/src/region.ts";
 import { Reminders } from "../src/reminders.ts";
 import { SqliteReminderStore } from "../src/store.ts";
 import { remindersTools } from "../src/tools.ts";
@@ -9,14 +11,30 @@ const META = {
   "io.modelcontextprotocol/clientCapabilities": {},
 };
 
-function setUp() {
+const REGION = regionOf({
+  timeZone: "Asia/Taipei",
+  locale: "en-US",
+  hourCycle: 12,
+});
+
+/** The reminders and their tools, which ask `confirm`: by default, one
+ * that says yes to all and keeps what it was asked. */
+function setUp(confirm?: (question: Question) => Promise<boolean>) {
   let id = 0;
   const clock = { now: Date.parse("2026-12-29T00:00:00Z") };
   const reminders = new Reminders(new SqliteReminderStore(":memory:"), {
     now: () => clock.now,
     newId: () => `00000000-0000-4000-8000-${String(++id).padStart(12, "0")}`,
   });
-  const server = remindersTools(reminders, "0.7.0");
+  const asked: Question[] = [];
+  const server = remindersTools(reminders, "0.7.0", {
+    confirm: async (question) => {
+      asked.push(question);
+      return confirm === undefined ? true : confirm(question);
+    },
+    region: () => REGION,
+    now: () => clock.now,
+  });
   /** Calls the tool `name`, and returns its result. */
   const call = async (name: string, args: Record<string, unknown>) => {
     const response = (await server.handle({
@@ -33,8 +51,11 @@ function setUp() {
     };
     return response.result;
   };
-  return { reminders, clock, server, call };
+  return { reminders, clock, server, call, asked };
 }
+
+/** Lets what waits on promises run. */
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function titles(result: { structuredContent?: unknown }): string[] {
   return (
@@ -133,7 +154,7 @@ test("an agent makes, lists, finds, changes, completes, and deletes reminders", 
 });
 
 test("what the reminders refuse is told to the agent", async () => {
-  const { call } = setUp();
+  const { reminders, call, asked } = setUp();
   const refusal = async (name: string, args: Record<string, unknown>) => {
     const result = await call(name, args);
     expect(result.isError, `${name} ${JSON.stringify(args)}`).toBe(true);
@@ -178,7 +199,7 @@ test("what the reminders refuse is told to the agent", async () => {
   expect(await refusal("complete_reminder", { id: missing })).toContain(
     "no reminder",
   );
-  await call("create_reminder", { title: "Milk" });
+  reminders.create({ title: "Milk" });
   expect(
     await refusal("update_reminder", {
       id: "00000000-0000-4000-8000-000000000001",
@@ -189,6 +210,103 @@ test("what the reminders refuse is told to the agent", async () => {
   expect(await refusal("delete_reminder", { id: "not a uuid" })).toContain(
     "invalid arguments",
   );
+  // Nothing is asked of the user before the arguments are found valid.
+  expect(asked).toEqual([]);
+});
+
+test("the tools that change the reminders say that they ask the user", async () => {
+  const { server } = setUp();
+  const response = (await server.handle({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/list",
+    params: { _meta: META },
+  })) as { result: { tools: { name: string; _meta?: object }[] } };
+  const asking = response.result.tools
+    .filter((tool) => tool._meta?.[ASKS_USER_KEY as never] === true)
+    .map((tool) => tool.name);
+  expect(asking).toEqual([
+    "create_reminder",
+    "update_reminder",
+    "complete_reminder",
+    "delete_reminder",
+  ]);
+});
+
+test("nothing is made until the user says yes", async () => {
+  const questions = new Questions();
+  const { reminders, call } = setUp(questions.ask);
+  const made = call("create_reminder", {
+    title: "Call Amy",
+    dueAt: "2027-01-02T09:00:00+08:00",
+    timeZone: "Asia/Taipei",
+  });
+  await settled();
+  expect(questions.current).toEqual({
+    title: "Add this reminder?",
+    details: [
+      "Call Amy",
+      `Sat, Jan 2, ${formatTime({ hour: 9, minute: 0 }, REGION)}`,
+    ],
+    confirm: "Add",
+    destructive: false,
+  });
+  expect(reminders.search("Amy")).toEqual([]);
+  questions.answer(true);
+  expect((await made).isError).toBe(false);
+  expect(reminders.search("Amy")).toHaveLength(1);
+});
+
+test("what the user declines is not done, and the agent is told", async () => {
+  const { reminders, call, asked } = setUp(async () => false);
+  const declined = await call("create_reminder", { title: "Buy milk" });
+  expect(declined.isError).toBe(true);
+  expect(declined.content[0]?.text).toContain(
+    'The user declined: add the reminder "Buy milk"',
+  );
+  expect(reminders.search("milk")).toEqual([]);
+  expect(asked[0]?.details).toEqual(["Buy milk", "No due date"]);
+
+  const { id } = reminders.create({
+    title: "Pay rent",
+    due: { kind: "date", date: "2026-12-29" },
+  });
+  const changed = await call("update_reminder", {
+    id,
+    dueDate: "2026-12-30",
+    notes: "By transfer",
+  });
+  expect(changed.content[0]?.text).toContain("declined");
+  expect(asked[1]).toEqual({
+    title: "Change this reminder?",
+    details: ["Pay rent", "Today", "→ Tomorrow", "New notes"],
+    confirm: "Save",
+    destructive: false,
+  });
+  const completed = await call("complete_reminder", { id });
+  expect(completed.content[0]?.text).toContain("declined");
+  expect(asked[2]).toEqual({
+    title: "Complete this reminder?",
+    details: ["Pay rent", "Today"],
+    confirm: "Complete",
+    destructive: false,
+  });
+  const deleted = await call("delete_reminder", { id });
+  expect(deleted.content[0]?.text).toContain("declined");
+  expect(asked[3]).toMatchObject({ confirm: "Delete", destructive: true });
+  expect(reminders.get(id)).toMatchObject({
+    title: "Pay rent",
+    notes: "",
+    completed: null,
+    due: { kind: "date", date: "2026-12-29" },
+  });
+});
+
+test("reading the reminders asks nothing", async () => {
+  const { call, asked } = setUp(async () => false);
+  await call("list_reminders", { includeCompleted: true });
+  await call("search_reminders", { text: "rent" });
+  expect(asked).toEqual([]);
 });
 
 test("a long list is cut to fit, and says so", async () => {

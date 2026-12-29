@@ -108,6 +108,14 @@ export class Reminders {
     return this.store.get(id);
   }
 
+  /** Throws the `ReminderError` that `create` would for `input`, and
+   * changes nothing. */
+  validate(input: NewReminder): void {
+    checkText(input.title, MAX_TITLE_LENGTH, "a title");
+    checkText(input.notes ?? "", MAX_NOTES_LENGTH, "notes");
+    checkDue(input.due ?? null);
+  }
+
   create(input: NewReminder): Reminder {
     const now = this.now();
     const reminder: Reminder = {
@@ -125,9 +133,11 @@ export class Reminders {
     return reminder;
   }
 
-  update(id: string, patch: ReminderPatch): Reminder {
+  /** The reminder `id` as `update` would leave it, without changing
+   * it; throws the `ReminderError` that `update` would. */
+  patched(id: string, patch: ReminderPatch): Reminder {
     const reminder = this.found(id);
-    const updated: Reminder = {
+    return {
       ...reminder,
       title:
         patch.title === undefined
@@ -141,6 +151,10 @@ export class Reminders {
       alarm: patch.alarm === undefined ? reminder.alarm : patch.alarm === true,
       updated: this.now(),
     };
+  }
+
+  update(id: string, patch: ReminderPatch): Reminder {
+    const updated = this.patched(id, patch);
     this.store.put(updated);
     this.changed("updated", id);
     return updated;
