@@ -125,3 +125,90 @@ test("deleting from the sheet takes the reminder away", () => {
   bench.tapText("Delete Reminder");
   expect(reminders.list()).toEqual([]);
 });
+
+test("a reminder due on a day is moved to another day in the sheet", () => {
+  const { bench, reminders } = open();
+  const { id } = reminders.create({
+    title: "Return books",
+    due: { kind: "date", date: "2026-12-31" },
+  });
+  reminders.create({
+    title: "Water plants",
+    due: { kind: "date", date: "2026-12-28" },
+  });
+  bench.sync();
+  // Days after tomorrow, and past ones, are written out.
+  expect(bench.texts()).toContain("Thu, Dec 31");
+  expect(bench.texts()).toContain("Mon, Dec 28");
+  bench.tapText("Return books");
+  expect(bench.texts()).toContain("Thu, Dec 31, 2026");
+  // A day without a time has no clock and no alarm.
+  expect(bench.texts()).not.toContain("Alarm");
+  bench.tapText("›");
+  expect(bench.texts()).toContain("Fri, Jan 1, 2027");
+  bench.tapText("Done");
+  expect(reminders.get(id)?.due).toEqual({ kind: "date", date: "2027-01-01" });
+  expect(bench.texts()).toContain("Fri, Jan 1");
+});
+
+test("a time turns on a day, and turning the time off turns off the alarm", () => {
+  const { bench, reminders } = open();
+  const { id } = reminders.create({ title: "Stretch" });
+  bench.sync();
+  expect(bench.tickInterval()).toBe(1_000);
+  bench.tapText("Stretch");
+  bench.tapText("Date");
+  // A day starts at tomorrow.
+  expect(bench.texts()).toContain("Wed, Dec 30, 2026");
+  bench.tapText("Date");
+  expect(bench.texts()).not.toContain("Wed, Dec 30, 2026");
+  bench.tapText("Time");
+  expect(bench.texts()).toContain("Wed, Dec 30, 2026");
+  expect(bench.texts()).toContain("09:00");
+  bench.tapText("Alarm");
+  bench.tapText("Time");
+  expect(bench.texts()).not.toContain("Alarm");
+  bench.tapText("Done");
+  expect(reminders.get(id)).toMatchObject({
+    due: { kind: "date", date: "2026-12-30" },
+    alarm: false,
+  });
+  expect(bench.texts()).toContain("Tomorrow");
+});
+
+test("a cancelled change leaves the reminder as it was", () => {
+  const { bench, reminders } = open();
+  const old = reminders.create({ title: "Call Ann" });
+  bench.sync();
+  bench.tapText("Call Ann");
+  bench.typeInto("Call Ann", "Call Bob");
+  bench.tapText("Time");
+  // A tap inside the sheet, not on a control, keeps it open.
+  bench.tapText("Details");
+  expect(bench.texts()).toContain("Details");
+  bench.tapText("Cancel");
+  expect(bench.texts()).not.toContain("Details");
+  expect(reminders.get(old.id)).toEqual(old);
+  // A tap on the dimmed list around the sheet cancels too.
+  bench.tapText("Call Ann");
+  bench.typeInto("Call Ann", "Call Bob");
+  bench.tap(10, 590);
+  expect(bench.texts()).not.toContain("Details");
+  expect(reminders.get(old.id)).toEqual(old);
+});
+
+test("a title that is too long is refused, and the sheet says why", () => {
+  const { bench, reminders } = open();
+  const old = reminders.create({ title: "Short" });
+  bench.sync();
+  bench.tapText("Short");
+  bench.typeInto("Short", "x".repeat(1025));
+  bench.tapText("Done");
+  const reason = "a title is text of at most 1024 characters";
+  expect(bench.texts()).toContain(reason);
+  expect(reminders.get(old.id)).toEqual(old);
+  bench.typeInto("x".repeat(1025), "Shorter");
+  expect(bench.texts()).not.toContain(reason);
+  bench.tapText("Done");
+  expect(reminders.get(old.id)?.title).toBe("Shorter");
+});
