@@ -3,15 +3,26 @@
 
 import {
   type App,
+  type Borrowed,
   type Capabilities,
+  Column as ColumnWidget,
   type Commands,
+  type Constraints,
+  type EventCx,
   FieldId,
   type Font,
   HorizontalAlignment,
   Insets,
+  type LayerId,
+  type LayoutCx,
+  type Response,
   ScrollId,
+  type Size,
   type View,
   type ViewportSize,
+  WidgetMut,
+  type WidgetPointer,
+  type WidgetView,
   hex,
   rgba,
   unreachable,
@@ -60,6 +71,13 @@ export type Msg =
       readonly hour?: number;
       readonly date?: DateString;
     }
+  | {
+      readonly kind: "pressHours";
+      readonly date: DateString;
+      readonly quarter: number;
+    }
+  | { readonly kind: "releaseHours" }
+  | { readonly kind: "cancelHours" }
   | { readonly kind: "editEvent"; readonly id: string }
   | { readonly kind: "title"; readonly text: string }
   | { readonly kind: "allDay"; readonly on: boolean }
@@ -111,6 +129,9 @@ const PAD = 12;
 const CHIP_HEIGHT = 16;
 /** The steps of the pickers in the sheet. */
 const TIME_STEP = 15;
+/** How tall a quarter of an hour is, and how many a day has. */
+const QUARTER = (HOUR_HEIGHT * TIME_STEP) / 60;
+const QUARTERS = (24 * 60) / TIME_STEP;
 
 const FILL = { width: "fill", height: "fill" } as const;
 const FILL_WIDTH = { width: "fill", height: "fit" } as const;
@@ -144,6 +165,13 @@ function civilOf(minutes: number): { date: CivilDate; time: CivilTime } {
   };
 }
 
+/** A press on a day's hours: where it went down, in quarters of an
+ * hour since the day's start. */
+interface Selection {
+  readonly date: DateString;
+  readonly anchor: number;
+}
+
 export interface CalendarAppOptions {
   /** The time now, in milliseconds since the Unix epoch. */
   readonly now?: () => number;
@@ -161,6 +189,7 @@ export class CalendarApp implements App<Msg> {
    * zone then follows. */
   private atToday = true;
   private draft: Draft | undefined;
+  private selection: Selection | undefined;
   private viewport: ViewportSize = [800, 600];
   readonly titleField = FieldId.create();
   readonly hours = ScrollId.create();
@@ -251,6 +280,15 @@ export class CalendarApp implements App<Msg> {
         );
         commands.focusField(this.titleField);
         break;
+      case "pressHours":
+        this.selection = { date: message.date, anchor: message.quarter };
+        break;
+      case "releaseHours":
+        this.release(commands);
+        break;
+      case "cancelHours":
+        this.selection = undefined;
+        break;
       case "editEvent": {
         const event = this.calendar.get(message.id);
         this.draft = event && this.draftOf(event);
@@ -286,6 +324,20 @@ export class CalendarApp implements App<Msg> {
       default:
         unreachable(message);
     }
+  }
+
+  /** Ends a press on a day's hours, a tap, which makes an event of an
+   * hour at the hour tapped. */
+  private release(commands: Commands<Msg>): void {
+    const selection = this.selection;
+    this.selection = undefined;
+    const day = selection && parseDate(selection.date);
+    if (selection === undefined || day === undefined) {
+      return;
+    }
+    const hour = Math.floor((selection.anchor * TIME_STEP) / 60);
+    this.draft = this.newDraft(hour, day);
+    commands.focusField(this.titleField);
   }
 
   private get zone(): string {
@@ -663,11 +715,7 @@ export class CalendarApp implements App<Msg> {
           >
             <Row sizing={FILL}>
               {this.hourLabels()}
-              <Column sizing={FILL}>
-                {Array.from({ length: 24 }, (_, hour) =>
-                  this.hourCell(this.shown, hour),
-                )}
-              </Column>
+              {this.hoursOf(this.shown)}
             </Row>
             {this.boxes(timed, this.shown, GUTTER, width - 4)}
             {sameDate(this.shown, this.today()) &&
@@ -725,13 +773,7 @@ export class CalendarApp implements App<Msg> {
             <Row sizing={FILL}>
               {this.hourLabels()}
               <Row sizing={FILL} gap={1} style={{ backgroundColor: SEPARATOR }}>
-                {days.map((day) => (
-                  <Column sizing={FILL} style={{ backgroundColor: WHITE }}>
-                    {Array.from({ length: 24 }, (_, hour) =>
-                      this.hourCell(day, hour),
-                    )}
-                  </Column>
-                ))}
+                {days.map((day) => this.hoursOf(day))}
               </Row>
             </Row>
             {days.flatMap((day, index) =>
@@ -808,20 +850,26 @@ export class CalendarApp implements App<Msg> {
     );
   }
 
-  /** An hour of `day`, with a line at its top, which makes an event
-   * then when tapped. */
-  private hourCell(day: CivilDate, hour: number): View<Msg> {
+  /** The hours of `day`, a quarter of an hour at a time, with a line at
+   * the top of each hour: a tap makes an event then. */
+  private hoursOf(day: CivilDate): View<Msg> {
+    const date = formatDate(day);
     return (
       <Widget
-        widget={new Tap<Msg>({ kind: "newEvent", hour, date: formatDate(day) })}
-        sizing={{ width: "fill", height: HOUR_HEIGHT }}
+        widget={new HoursPad(date)}
+        sizing={FILL}
+        style={{ backgroundColor: WHITE }}
       >
-        <Column sizing={FILL} vertical="start">
-          <Column
-            sizing={{ width: "fill", height: 1 }}
-            style={{ backgroundColor: SEPARATOR }}
-          />
-        </Column>
+        {Array.from({ length: QUARTERS }, (_, quarter) => (
+          <Column sizing={{ width: "fill", height: QUARTER }} vertical="start">
+            {quarter % 4 === 0 && (
+              <Column
+                sizing={{ width: "fill", height: 1 }}
+                style={{ backgroundColor: SEPARATOR }}
+              />
+            )}
+          </Column>
+        ))}
       </Widget>
     );
   }
@@ -1077,4 +1125,94 @@ export function layOut<T extends { top: number; bottom: number }>(
   }
   close();
   return placed;
+}
+
+/**
+ * A day's hours, which lays out its children, its quarters of an hour,
+ * in a column, and follows a press on them: it sends `pressHours` when
+ * one goes down, and `releaseHours` or `cancelHours` when it ends.
+ *
+ * Positions reach a widget through frames only, without the scroll
+ * view's offset, so the quarter pressed is the child the display found
+ * under the pointer.
+ */
+class HoursPad implements WidgetView<Msg> {
+  date: DateString;
+  private readonly column = new ColumnWidget();
+  /** The quarter that each child's root layer is. */
+  private quarters = new Map<LayerId, number>();
+  private pointerId: number | undefined;
+
+  constructor(date: DateString) {
+    this.date = date;
+  }
+
+  measure(cx: LayoutCx, constraints: Constraints): Size {
+    return this.column.measure(cx, constraints);
+  }
+
+  place(cx: LayoutCx, size: Size): void {
+    this.column.place(cx, size);
+    this.quarters = new Map(
+      cx.children.map((child, index) => [cx.childLayer(child), index]),
+    );
+  }
+
+  /** The quarter of the child that `layer` is in, if any. */
+  private found(
+    cx: EventCx<Msg>,
+    layer: LayerId | undefined,
+  ): number | undefined {
+    for (let at = layer; at !== undefined; at = cx.ui.parent(at)) {
+      const quarter = this.quarters.get(at);
+      if (quarter !== undefined) {
+        return quarter;
+      }
+    }
+    return undefined;
+  }
+
+  pointer(cx: EventCx<Msg>, event: WidgetPointer): Response {
+    const { phase } = event;
+    if (phase === "down") {
+      const quarter = this.found(cx, event.layer);
+      if (this.pointerId !== undefined || quarter === undefined) {
+        return "ignored";
+      }
+      this.pointerId = event.pointerId;
+      cx.send({ kind: "pressHours", date: this.date, quarter });
+      return "capture";
+    }
+    if (event.pointerId !== this.pointerId) {
+      return "ignored";
+    }
+    if (phase === "up") {
+      cx.send({ kind: "releaseHours" });
+      this.pointerId = undefined;
+    } else if (phase === "cancel") {
+      cx.send({ kind: "cancelHours" });
+      this.pointerId = undefined;
+    }
+    return "handled";
+  }
+
+  edit(borrowed: Borrowed<HoursPad>): HoursPadMut {
+    return new HoursPadMut(borrowed);
+  }
+
+  makeWidget(): HoursPad {
+    return new HoursPad(this.date);
+  }
+
+  reconcileWidget(_previous: HoursPad, widget: HoursPadMut): void {
+    widget.follow(this);
+  }
+}
+
+/** A day's hours borrowed from the tree, to change them. */
+class HoursPadMut extends WidgetMut<HoursPad> {
+  /** Takes the day of `view`. */
+  follow(view: HoursPad): void {
+    this.state.date = view.date;
+  }
 }
