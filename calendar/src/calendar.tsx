@@ -1,5 +1,5 @@
-// The calendar's screen: a month of days, a day of hours, and the sheet
-// an event is made and changed in.
+// The calendar's screen: a month of days, a week or a day of hours, and
+// the sheet an event is made and changed in.
 
 import {
   type App,
@@ -54,8 +54,12 @@ export type Msg =
   | { readonly kind: "next" }
   | { readonly kind: "today" }
   | { readonly kind: "openDay"; readonly date: DateString }
-  | { readonly kind: "showMonth" }
-  | { readonly kind: "newEvent"; readonly hour?: number }
+  | { readonly kind: "show"; readonly mode: Mode }
+  | {
+      readonly kind: "newEvent";
+      readonly hour?: number;
+      readonly date?: DateString;
+    }
   | { readonly kind: "editEvent"; readonly id: string }
   | { readonly kind: "title"; readonly text: string }
   | { readonly kind: "allDay"; readonly on: boolean }
@@ -71,6 +75,9 @@ export type Msg =
   | { readonly kind: "ignore" }
   | { readonly kind: "changed" };
 
+/** What the calendar shows: a month, a week, or a day. */
+export type Mode = "month" | "week" | "day";
+
 const { Button, Column, Label, Row, Scroll, Stack, TextField, Toggle, Widget } =
   views<Msg>();
 
@@ -83,6 +90,12 @@ const EVENT_BACKGROUND = hex(0xdce9ff);
 const EVENT_TEXT = hex(0x0b4fc2);
 const FIELD = hex(0xf2f2f7);
 const BUTTON = STEP;
+/** The segment of the mode that is shown. */
+const SELECTED = {
+  background: hex(0x007aff),
+  pressedBackground: hex(0x0062cc),
+  text: WHITE,
+};
 const DANGER = { ...STEP, text: RED };
 const TOGGLE = { off: hex(0xe5e5ea), on: hex(0x34c759), knob: WHITE };
 
@@ -141,7 +154,7 @@ export class CalendarApp implements App<Msg> {
   private readonly now: () => number;
   private region: Region = regionOf();
   private instant: number;
-  private mode: "month" | "day" = "month";
+  private mode: Mode = "month";
   /** The day shown, or a day of the month shown. */
   private shown: CivilDate;
   /** Whether the user has not moved from today, which a change of time
@@ -201,14 +214,14 @@ export class CalendarApp implements App<Msg> {
         this.shown =
           this.mode === "month"
             ? addMonths(this.shown, step)
-            : addDays(this.shown, step);
+            : addDays(this.shown, this.mode === "week" ? 7 * step : step);
         this.atToday = false;
         break;
       }
       case "today":
         this.shown = this.today();
         this.atToday = true;
-        if (this.mode === "day") {
+        if (this.mode !== "month") {
           this.scrollToHour(commands, civilAt(this.now(), this.zone).time.hour);
         }
         break;
@@ -219,11 +232,23 @@ export class CalendarApp implements App<Msg> {
         this.scrollToHour(commands, 8);
         break;
       }
-      case "showMonth":
-        this.mode = "month";
+      case "show":
+        if (this.mode !== message.mode && message.mode !== "month") {
+          // Hours begin where the day is now, or where a working day does.
+          const now = civilAt(this.now(), this.zone);
+          const inView =
+            message.mode === "week"
+              ? sameDate(this.weekStart(this.shown), this.weekStart(now.date))
+              : sameDate(this.shown, now.date);
+          this.scrollToHour(commands, inView ? now.time.hour : 8);
+        }
+        this.mode = message.mode;
         break;
       case "newEvent":
-        this.draft = this.newDraft(message.hour);
+        this.draft = this.newDraft(
+          message.hour,
+          message.date === undefined ? undefined : parseDate(message.date),
+        );
         commands.focusField(this.titleField);
         break;
       case "editEvent": {
@@ -271,15 +296,23 @@ export class CalendarApp implements App<Msg> {
     commands.scrollTo(this.hours, Math.max(hour - 1, 0) * HOUR_HEIGHT);
   }
 
-  private newDraft(hour: number | undefined): Draft {
+  /** The first day of the week that `day` is in, where the user is. */
+  private weekStart(day: CivilDate): CivilDate {
+    return startOfWeek(day, this.region.firstDayOfWeek);
+  }
+
+  /** A new event on `date`, or else on the day shown, at `hour`, or
+   * else after the hour it is now, today, or at 9:00. */
+  private newDraft(hour: number | undefined, date?: CivilDate): Draft {
     const now = civilAt(this.now(), this.zone);
+    const day = date ?? this.shown;
     const start =
       hour !== undefined
         ? { hour, minute: 0 }
-        : sameDate(this.shown, now.date)
+        : sameDate(day, now.date)
           ? { hour: Math.min(now.time.hour + 1, 23), minute: 0 }
           : { hour: 9, minute: 0 };
-    const from = minutesOf(this.shown, start);
+    const from = minutesOf(day, start);
     return {
       id: undefined,
       title: "",
@@ -383,19 +416,49 @@ export class CalendarApp implements App<Msg> {
   view(): View<Msg> {
     return (
       <Stack sizing={FILL} style={{ backgroundColor: WHITE }}>
-        {this.mode === "month" ? this.monthView() : this.dayView()}
+        {this.mode === "month"
+          ? this.monthView()
+          : this.mode === "week"
+            ? this.weekView()
+            : this.dayView()}
         {this.draft !== undefined && this.sheet(this.draft)}
       </Stack>
     );
   }
 
-  private header(title: string, back?: View<Msg>): View<Msg> {
+  /** The modes to choose from, the steps, and the title below them. */
+  private header(title: string): View<Msg> {
+    const modes: [Mode, string][] = [
+      ["day", "Day"],
+      ["week", "Week"],
+      ["month", "Month"],
+    ];
     return (
-      <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
-        {back ?? <Column />}
+      <Column gap={8} sizing={FILL_WIDTH}>
+        <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
+          <Row gap={2}>
+            {modes.map(([mode, name]) => (
+              <Button
+                colors={mode === this.mode ? SELECTED : BUTTON}
+                onTap={{ kind: "show", mode }}
+              >
+                {name}
+              </Button>
+            ))}
+          </Row>
+          <Column sizing={FILL_WIDTH} />
+          {this.steps()}
+        </Row>
         <Label font={TITLE_FONT} color={TEXT} sizing={FILL_WIDTH}>
           {title}
         </Label>
+      </Column>
+    );
+  }
+
+  private steps(): View<Msg> {
+    return (
+      <Row gap={8} vertical="center">
         <Button colors={BUTTON} onTap={{ kind: "previous" }}>
           ‹
         </Button>
@@ -436,16 +499,13 @@ export class CalendarApp implements App<Msg> {
   }
 
   private monthView(): View<Msg> {
-    const first = startOfWeek(
-      { ...this.shown, day: 1 },
-      this.region.firstDayOfWeek,
-    );
+    const first = this.weekStart({ ...this.shown, day: 1 });
     const byDay = this.eventsByDay(first, 42);
     const title = formatDay(this.shown, this.region, {
       month: "long",
       year: "numeric",
     });
-    const cellHeight = (this.viewport[1] - 110) / 6;
+    const cellHeight = (this.viewport[1] - 146) / 6;
     const chips = Math.max(
       Math.floor((cellHeight - 30) / (CHIP_HEIGHT + 2)),
       1,
@@ -551,39 +611,48 @@ export class CalendarApp implements App<Msg> {
     );
   }
 
-  private dayView(): View<Msg> {
-    const [events] = this.eventsByDay(this.shown, 1);
-    const allDay = (events ?? []).filter(
-      (event) => event.time.kind === "allDay",
+  /** The all-day events of `events`, and the timed ones. */
+  private split(events: CalendarEvent[]): [CalendarEvent[], CalendarEvent[]] {
+    const allDay = events.filter((event) => event.time.kind === "allDay");
+    const timed = events.filter((event) => event.time.kind === "timed");
+    return [allDay, timed];
+  }
+
+  /** An all-day event, which opens in the sheet when tapped. */
+  private allDayBar(event: CalendarEvent, font: Font): View<Msg> {
+    return (
+      <Widget
+        widget={new Tap<Msg>({ kind: "editEvent", id: event.id })}
+        sizing={FILL_WIDTH}
+        style={{
+          backgroundColor: EVENT_BACKGROUND,
+          cornerRadius: 4,
+          clipsChildren: true,
+        }}
+      >
+        <Label font={font} color={EVENT_TEXT}>
+          {` ${event.title}`}
+        </Label>
+      </Widget>
     );
-    const timed = (events ?? []).filter((event) => event.time.kind === "timed");
+  }
+
+  private dayView(): View<Msg> {
+    const [allDay, timed] = this.split(
+      this.eventsByDay(this.shown, 1)[0] ?? [],
+    );
     const title = formatDay(this.shown, this.region, {
       weekday: "long",
       month: "long",
       day: "numeric",
     });
-    const month = formatDay(this.shown, this.region, { month: "short" });
-    const back = (
-      <Button colors={BUTTON} onTap={{ kind: "showMonth" }}>
-        {`‹ ${month}`}
-      </Button>
-    );
+    const width = this.viewport[0] - 2 * PAD - GUTTER;
     return (
       <Column sizing={FILL} gap={8} padding={Insets.all(PAD)}>
-        {this.header(title, back)}
+        {this.header(title)}
         {allDay.length > 0 && (
           <Column gap={2} sizing={FILL_WIDTH}>
-            {allDay.map((event) => (
-              <Widget
-                widget={new Tap<Msg>({ kind: "editEvent", id: event.id })}
-                sizing={FILL_WIDTH}
-                style={{ backgroundColor: EVENT_BACKGROUND, cornerRadius: 4 }}
-              >
-                <Label font={DAY_FONT} color={EVENT_TEXT}>
-                  {` ${event.title}`}
-                </Label>
-              </Widget>
-            ))}
+            {allDay.map((event) => this.allDayBar(event, DAY_FONT))}
           </Column>
         )}
         <Scroll id={this.hours} sizing={FILL}>
@@ -592,60 +661,194 @@ export class CalendarApp implements App<Msg> {
             horizontal="start"
             vertical="start"
           >
-            <Column sizing={FILL_WIDTH}>
-              {Array.from({ length: 24 }, (_, hour) => this.hourRow(hour))}
-            </Column>
-            {this.boxes(timed)}
-            {sameDate(this.shown, this.today()) && this.nowLine()}
+            <Row sizing={FILL}>
+              {this.hourLabels()}
+              <Column sizing={FILL}>
+                {Array.from({ length: 24 }, (_, hour) =>
+                  this.hourCell(this.shown, hour),
+                )}
+              </Column>
+            </Row>
+            {this.boxes(timed, this.shown, GUTTER, width - 4)}
+            {sameDate(this.shown, this.today()) &&
+              this.nowLine(this.shown, GUTTER - 4, width + 4)}
           </Stack>
         </Scroll>
       </Column>
     );
   }
 
-  private hourRow(hour: number): View<Msg> {
+  /**
+   * A week of hours, a column for each day: its name and number, which
+   * open the day, its all-day events, and its timed events where their
+   * times are. A tap on an hour makes an event on that day then.
+   */
+  private weekView(): View<Msg> {
+    const first = this.weekStart(this.shown);
+    const days = Array.from({ length: 7 }, (_, index) => addDays(first, index));
+    const byDay = this.eventsByDay(first, 7).map((events) =>
+      this.split(events),
+    );
+    const title = formatDay(this.shown, this.region, {
+      month: "long",
+      year: "numeric",
+    });
+    // Seven columns, with a line between each two.
+    const column = (this.viewport[0] - 2 * PAD - GUTTER - 6) / 7;
+    const left = (index: number) => GUTTER + index * (column + 1);
+    const names = weekdayNames(this.region);
+    const hasAllDay = byDay.some(([allDay]) => allDay.length > 0);
+    const today = days.findIndex((day) => sameDate(day, this.today()));
+    return (
+      <Column sizing={FILL} gap={8} padding={Insets.all(PAD)}>
+        {this.header(title)}
+        <Row sizing={FILL_WIDTH} gap={1}>
+          <Column sizing={{ width: GUTTER - 1, height: "fit" }} />
+          {days.map((day, index) => this.weekdayHead(day, names[index] ?? ""))}
+        </Row>
+        {hasAllDay && (
+          <Row sizing={FILL_WIDTH} gap={1}>
+            <Column sizing={{ width: GUTTER - 1, height: "fit" }} />
+            {byDay.map(([allDay]) => (
+              <Column gap={2} sizing={FILL_WIDTH}>
+                {allDay.map((event) => this.allDayBar(event, CHIP_FONT))}
+              </Column>
+            ))}
+          </Row>
+        )}
+        <Scroll id={this.hours} sizing={FILL}>
+          <Stack
+            sizing={{ width: "fill", height: 24 * HOUR_HEIGHT }}
+            horizontal="start"
+            vertical="start"
+          >
+            <Row sizing={FILL}>
+              {this.hourLabels()}
+              <Row sizing={FILL} gap={1} style={{ backgroundColor: SEPARATOR }}>
+                {days.map((day) => (
+                  <Column sizing={FILL} style={{ backgroundColor: WHITE }}>
+                    {Array.from({ length: 24 }, (_, hour) =>
+                      this.hourCell(day, hour),
+                    )}
+                  </Column>
+                ))}
+              </Row>
+            </Row>
+            {days.flatMap((day, index) =>
+              this.boxes(byDay[index]?.[1] ?? [], day, left(index), column),
+            )}
+            {today >= 0 &&
+              this.nowLine(
+                days[today] ?? this.shown,
+                left(today) - 4,
+                column + 4,
+              )}
+          </Stack>
+        </Scroll>
+      </Column>
+    );
+  }
+
+  /** A day's name and number over its column of a week, which open the
+   * day; today's number is in a red circle. */
+  private weekdayHead(day: CivilDate, name: string): View<Msg> {
+    const number = String(day.day);
+    const today = sameDate(day, this.today());
     return (
       <Widget
-        widget={new Tap<Msg>({ kind: "newEvent", hour })}
-        sizing={{ width: "fill", height: HOUR_HEIGHT }}
+        widget={new Tap<Msg>({ kind: "openDay", date: formatDate(day) })}
+        sizing={FILL_WIDTH}
       >
-        <Row sizing={FILL} gap={8} vertical="start">
+        <Column gap={2} sizing={FILL_WIDTH}>
           <Label
             font={SMALL_FONT}
             color={SECONDARY}
-            alignment={HorizontalAlignment.RIGHT}
-            sizing={{ width: GUTTER - 8, height: "fit" }}
+            alignment={HorizontalAlignment.CENTER}
+            sizing={FILL_WIDTH}
           >
-            {hour === 0 ? "" : formatTime({ hour, minute: 0 }, this.region)}
+            {name}
           </Label>
-          <Column
-            sizing={{ width: "fill", height: 1 }}
-            style={{ backgroundColor: SEPARATOR }}
-          />
-        </Row>
+          {/* Every number is as tall as today's circle, so that the
+              names line up. */}
+          <Stack sizing={{ width: "fill", height: 24 }}>
+            <Stack
+              sizing={{ width: 24, height: 24 }}
+              style={today ? { backgroundColor: RED, cornerRadius: 12 } : {}}
+            >
+              <Label font={DAY_FONT} color={today ? WHITE : TEXT}>
+                {number}
+              </Label>
+            </Stack>
+          </Stack>
+        </Column>
       </Widget>
     );
   }
 
-  /** The minutes since the start of the shown day of `instant`, within
-   * the day. */
-  private minuteOfDay(instant: number): number {
-    const start = startOfDay(this.shown, this.zone);
+  /** The times of the hours, down the left of a day or a week. */
+  private hourLabels(): View<Msg> {
+    return (
+      <Column sizing={{ width: GUTTER, height: "fill" }}>
+        {Array.from({ length: 24 }, (_, hour) => (
+          <Column
+            sizing={{ width: GUTTER - 8, height: HOUR_HEIGHT }}
+            vertical="start"
+          >
+            <Label
+              font={SMALL_FONT}
+              color={SECONDARY}
+              alignment={HorizontalAlignment.RIGHT}
+              sizing={FILL_WIDTH}
+            >
+              {hour === 0 ? "" : formatTime({ hour, minute: 0 }, this.region)}
+            </Label>
+          </Column>
+        ))}
+      </Column>
+    );
+  }
+
+  /** An hour of `day`, with a line at its top, which makes an event
+   * then when tapped. */
+  private hourCell(day: CivilDate, hour: number): View<Msg> {
+    return (
+      <Widget
+        widget={new Tap<Msg>({ kind: "newEvent", hour, date: formatDate(day) })}
+        sizing={{ width: "fill", height: HOUR_HEIGHT }}
+      >
+        <Column sizing={FILL} vertical="start">
+          <Column
+            sizing={{ width: "fill", height: 1 }}
+            style={{ backgroundColor: SEPARATOR }}
+          />
+        </Column>
+      </Widget>
+    );
+  }
+
+  /** The minutes since the start of `day` of `instant`, within the
+   * day. */
+  private minuteOfDay(instant: number, day: CivilDate): number {
+    const start = startOfDay(day, this.zone);
     return Math.min(Math.max((instant - start) / 60_000, 0), 24 * 60);
   }
 
-  /** The timed events, each where its time is, side by side where they
-   * overlap. */
-  private boxes(events: CalendarEvent[]): View<Msg>[] {
-    const width = this.viewport[0] - 2 * PAD - GUTTER - 4;
+  /** The timed events of `day`, each where its time is, side by side
+   * where they overlap, in a column `width` wide at `left`. */
+  private boxes(
+    events: CalendarEvent[],
+    day: CivilDate,
+    left: number,
+    width: number,
+  ): View<Msg>[] {
     return layOut(
       events.map((event) => {
         const time = event.time as Extract<EventTime, { kind: "timed" }>;
-        const top = this.minuteOfDay(time.start);
+        const top = this.minuteOfDay(time.start, day);
         return {
           event,
           top,
-          bottom: Math.max(this.minuteOfDay(time.end), top + 20),
+          bottom: Math.max(this.minuteOfDay(time.end, day), top + 20),
         };
       }),
     ).map(({ item, lane, lanes }) => {
@@ -655,7 +858,7 @@ export class CalendarApp implements App<Msg> {
       return (
         <Stack
           padding={{
-            left: GUTTER + lane * laneWidth,
+            left: left + lane * laneWidth,
             top: (top * HOUR_HEIGHT) / 60,
             right: 0,
             bottom: 0,
@@ -695,18 +898,19 @@ export class CalendarApp implements App<Msg> {
     });
   }
 
-  private nowLine(): View<Msg> {
-    const top = (this.minuteOfDay(this.now()) * HOUR_HEIGHT) / 60;
+  /** A red line at the time it is now on `day`, `width` wide at `left`. */
+  private nowLine(day: CivilDate, left: number, width: number): View<Msg> {
+    const top = (this.minuteOfDay(this.now(), day) * HOUR_HEIGHT) / 60;
     return (
       <Stack
         sizing={FILL_WIDTH}
-        padding={{ left: GUTTER - 4, top: top - 4, right: 0, bottom: 0 }}
+        padding={{ left, top: top - 4, right: 0, bottom: 0 }}
         horizontal="start"
         vertical="start"
         style={{ pointerTransparent: true }}
       >
         <Row
-          sizing={FILL_WIDTH}
+          sizing={{ width, height: "fit" }}
           vertical="center"
           style={{ pointerTransparent: true }}
         >

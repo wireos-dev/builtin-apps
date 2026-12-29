@@ -100,6 +100,19 @@ function tapNth(bench: Bench, text: string, index: number): void {
   bench.tap(x + width / 2, y + height / 2);
 }
 
+/** Taps 100 to the right of `text`, in the hour the label `text` is
+ * the time of. */
+function tapRightOf(bench: Bench, text: string, index = 0): void {
+  const found = bench
+    .draw()
+    .filter((one) => one.kind === "text" && one.text === text)[index];
+  if (!found?.rect) {
+    throw new Error(`no ${text} #${index}`);
+  }
+  const [x, y, width] = found.rect;
+  bench.tap(x + width + 100, y + 10);
+}
+
 test("an all-day event spans its days", () => {
   const { bench, calendar } = open();
   bench.tapText("+");
@@ -138,7 +151,7 @@ test("a day shows its hours and events, which open in the sheet", () => {
   expect(bench.field("Standup")).toBeDefined();
   bench.tapText("Delete Event");
   expect(calendar.listDays("2026-12-30", "2026-12-30", ZONE)).toEqual([]);
-  bench.tapText("‹ Dec");
+  bench.tapText("Month");
   expect(bench.texts()).toContain("December 2026");
 });
 
@@ -273,7 +286,7 @@ test("an event made on another day starts at 9:00, or at the hour tapped", () =>
   expect(bench.texts()).toContain("Thursday, December 31");
   bench.tapText("+");
   bench.tapText("Save");
-  bench.tapText(time(15));
+  tapRightOf(bench, time(15));
   expect(bench.texts()).toContain("New Event");
   bench.tapText("Save");
   expect(
@@ -328,4 +341,142 @@ test("Today in a day shows the hour it is now", () => {
   // Today opens with the hour before 10:20 at the top: two hours on.
   const [, after] = bench.rectOf(time(10));
   expect(before - after).toBeCloseTo(2 * HOUR_HEIGHT);
+});
+
+/** The center of the drawn text `text`, the `index`th of them. */
+function centerOf(bench: Bench, text: string, index = 0): [number, number] {
+  const found = bench
+    .draw()
+    .filter((one) => one.kind === "text" && one.text === text)[index];
+  if (!found?.rect) {
+    throw new Error(`no ${text} #${index}`);
+  }
+  const [x, y, width, height] = found.rect;
+  return [x + width / 2, y + height / 2];
+}
+
+test("a week shows its seven days, each in a column under its name", () => {
+  const { bench } = open();
+  bench.tapText("Week");
+  const texts = bench.texts();
+  expect(texts).toContain("December 2026");
+  // The week of Tuesday the 29th, from Sunday the 27th to Saturday the
+  // 2nd of January.
+  const start = texts.indexOf("Sun");
+  expect(texts.slice(start, start + 14)).toEqual([
+    ...["Sun", "27", "Mon", "28", "Tue", "29", "Wed", "30"],
+    ...["Thu", "31", "Fri", "1", "Sat", "2"],
+  ]);
+  // Each number under its name, one column apart, left to right.
+  const columns = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(
+    (name) => centerOf(bench, name)[0],
+  );
+  const numbers = ["27", "28", "29", "30", "31", "1", "2"].map(
+    (number) => centerOf(bench, number)[0],
+  );
+  numbers.forEach((x, index) => expect(x).toBeCloseTo(columns[index] ?? 0, 0));
+  const gaps = columns.slice(1).map((x, index) => x - (columns[index] ?? 0));
+  for (const gap of gaps) {
+    expect(gap).toBeCloseTo(gaps[0] ?? 0, 0);
+  }
+});
+
+test("a week's events are in their days' columns, all-day ones on top", () => {
+  const { bench, calendar } = open();
+  calendar.create({
+    title: "Standup",
+    time: { kind: "timed", start: at(30, 9), end: at(30, 10), timeZone: ZONE },
+  });
+  calendar.create({
+    title: "Trip",
+    time: { kind: "allDay", startDate: "2026-12-31", endDate: "2027-01-01" },
+  });
+  bench.tapText("Week");
+  const [wednesday] = centerOf(bench, "Wed");
+  const [thursday] = centerOf(bench, "Thu");
+  const [friday] = centerOf(bench, "Fri");
+  const half = (thursday - wednesday) / 2;
+  // The timed event is in Wednesday's column, at its hour.
+  const [standupX, standupY] = centerOf(bench, "Standup");
+  expect(Math.abs(standupX - wednesday)).toBeLessThan(half);
+  const [, nine] = centerOf(bench, time(9));
+  const [, ten] = centerOf(bench, time(10));
+  expect(standupY).toBeGreaterThan(nine - HOUR_HEIGHT / 2);
+  expect(standupY).toBeLessThan(ten);
+  // The all-day event is on each of its days, above the hours.
+  const trips = [0, 1].map((index) => centerOf(bench, " Trip", index));
+  expect(
+    trips.map(
+      ([x]) => Math.abs(x - thursday) < half || Math.abs(x - friday) < half,
+    ),
+  ).toEqual([true, true]);
+  expect(Math.max(...trips.map(([, y]) => y))).toBeLessThan(nine);
+  // Either opens in the sheet.
+  bench.tapText("Standup");
+  expect(bench.texts()).toContain("Edit Event");
+  bench.tapText("Cancel");
+  tapNth(bench, " Trip", 1);
+  expect(bench.texts()).toContain("Edit Event");
+});
+
+test("a tap on an hour of a week makes an event on that day, then", () => {
+  const { bench, calendar } = open();
+  bench.tapText("Week");
+  const [thursday] = centerOf(bench, "Thu");
+  const [, three] = centerOf(bench, time(15));
+  bench.tap(thursday, three + 10);
+  expect(bench.texts()).toContain("New Event");
+  bench.tapText("Save");
+  expect(
+    calendar
+      .listDays("2026-12-31", "2026-12-31", ZONE)
+      .map((event) => (event.time as { start: number }).start),
+  ).toEqual([at(31, 15)]);
+});
+
+test("weeks are stepped through, and a day's name opens the day", () => {
+  const { bench } = open();
+  bench.tapText("Week");
+  bench.tapText("\u203a");
+  // January 3 to 9, 2027.
+  expect(bench.texts()).toContain("January 2027");
+  expect(bench.texts()).toContain("9");
+  expect(bench.texts()).not.toContain("29");
+  tapNth(bench, "\u2039", 0);
+  tapNth(bench, "\u2039", 0);
+  expect(bench.texts()).toContain("20");
+  bench.tapText("Today");
+  expect(bench.texts()).toContain("29");
+  bench.tapText("Fri");
+  expect(bench.texts()).toContain("Friday, January 1");
+  // The day steps by one, and the modes keep the day.
+  bench.tapText("\u203a");
+  expect(bench.texts()).toContain("Saturday, January 2");
+  bench.tapText("Month");
+  expect(bench.texts()).toContain("January 2027");
+  bench.tapText("Week");
+  expect(bench.texts()).toContain("2");
+  expect(bench.texts()).toContain("27");
+});
+
+test("the time now is a red line across today's column only", () => {
+  const { bench } = open();
+  bench.tapText("Week");
+  const [monday] = centerOf(bench, "Mon");
+  const [tuesday] = centerOf(bench, "Tue");
+  const [wednesday] = centerOf(bench, "Wed");
+  const lines = bench.draw().filter((one) => {
+    const [red, green] = one.color ?? [];
+    return (
+      one.kind === "fill" &&
+      red === 1 &&
+      green !== undefined &&
+      green < 0.3 &&
+      one.rect?.[3] === 2
+    );
+  });
+  expect(lines.length).toBe(1);
+  const [x, , width] = lines[0]?.rect ?? [0, 0, 0];
+  expect(x).toBeGreaterThan((monday + tuesday) / 2 - 8);
+  expect(x + width).toBeLessThan((tuesday + wednesday) / 2 + 2);
 });
