@@ -1,5 +1,6 @@
 // The reminders' screen: one list, a field to add to it, a sheet to
-// change one, and an alert when one with an alarm is due.
+// change one, an alert when one with an alarm is due, and the question
+// asked before an AI agent changes the reminders.
 
 import {
   type App,
@@ -17,6 +18,7 @@ import {
 } from "viewwire";
 import { views } from "viewwire/jsx";
 import { Settings } from "wireos";
+import { Questions } from "../../shared/src/confirm.ts";
 import {
   type CivilDate,
   type CivilTime,
@@ -33,6 +35,7 @@ import {
   formatTime,
   regionOf,
 } from "../../shared/src/region.ts";
+import { QuestionSheet } from "../../shared/src/question.tsx";
 import { STEP, Stepper } from "../../shared/src/stepper.tsx";
 import { Tap } from "../../shared/src/tap.ts";
 import { dueText } from "./due.ts";
@@ -60,6 +63,7 @@ export type Msg =
   | { readonly kind: "cancel" }
   | { readonly kind: "delete" }
   | { readonly kind: "dismiss"; readonly id: string }
+  | { readonly kind: "answer"; readonly yes: boolean }
   | { readonly kind: "ignore" }
   | { readonly kind: "changed" };
 
@@ -125,6 +129,9 @@ export interface RemindersAppOptions {
   readonly now?: () => number;
   /** The user's settings of the reminders; the defaults without. */
   readonly settings?: Settings<RemindersSettings>;
+  /** The questions the reminders' tools ask before a change, which the
+   * screen shows. */
+  readonly questions?: Questions;
 }
 
 /** The reminders' screen over `reminders`. */
@@ -133,6 +140,7 @@ export class RemindersApp implements App<Msg> {
   private region: Region = regionOf();
   private newTitle = "";
   readonly settings: Settings<RemindersSettings>;
+  readonly questions: Questions;
   private draft: Draft | undefined;
   private alerts: Alert[] = [];
   /** Until when alarms have been looked for. */
@@ -146,12 +154,19 @@ export class RemindersApp implements App<Msg> {
   ) {
     this.now = options.now ?? Date.now;
     this.settings = options.settings ?? Settings.local(REMINDERS_SETTINGS);
+    this.questions = options.questions ?? new Questions();
     this.checked = this.now();
   }
 
   connect(send: (message: Msg) => void): void {
     this.reminders.onChange(() => send({ kind: "changed" }));
     this.settings.onChange(() => send({ kind: "changed" }));
+    this.questions.onChange(() => send({ kind: "changed" }));
+  }
+
+  /** Where the user is, as the screen shows days and times. */
+  get userRegion(): Region {
+    return this.region;
   }
 
   /** Whether completed reminders are listed: a setting of the user's,
@@ -256,6 +271,9 @@ export class RemindersApp implements App<Msg> {
         break;
       case "dismiss":
         this.alerts = this.alerts.filter((alert) => alert.id !== message.id);
+        break;
+      case "answer":
+        this.questions.answer(message.yes);
         break;
       case "ignore":
       case "changed":
@@ -389,6 +407,14 @@ export class RemindersApp implements App<Msg> {
           )}
         </Column>
         {this.draft !== undefined && this.sheet(this.draft)}
+        {this.questions.current !== undefined && (
+          <QuestionSheet
+            question={this.questions.current}
+            width={Math.min(360, this.width - 24)}
+            onAnswer={(yes): Msg => ({ kind: "answer", yes })}
+            ignore={{ kind: "ignore" }}
+          />
+        )}
       </Stack>
     );
   }
