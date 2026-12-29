@@ -143,3 +143,25 @@ test("search finds text in titles and notes", () => {
   ).toEqual(["Call Mom", "Gift"]);
   expect(reminders.search(" ")).toEqual([]);
 });
+
+test("an update changes only what it names, and a refused one nothing", () => {
+  const { reminders, changes } = make();
+  const rent = reminders.create({
+    title: "Pay rent",
+    notes: "by transfer",
+    due: { kind: "date", date: "2027-01-01" },
+  });
+  const moved = reminders.update(rent.id, {
+    due: { kind: "date", date: "2027-01-02" },
+  });
+  expect(moved).toMatchObject({ title: "Pay rent", notes: "by transfer" });
+  expect(() =>
+    reminders.update(rent.id, { due: { kind: "weekly" } as never }),
+  ).toThrow("due on a day or at a time");
+  expect(() =>
+    reminders.update(rent.id, { notes: "x".repeat(65_537) }),
+  ).toThrow("notes is text");
+  expect(() => reminders.update("nobody", {})).toThrow("no reminder nobody");
+  expect(reminders.get(rent.id)).toEqual(moved);
+  expect(changes.map((c) => c.kind)).toEqual(["created", "updated"]);
+});
