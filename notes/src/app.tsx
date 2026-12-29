@@ -1,6 +1,7 @@
 // The notes' screen: the folders at the left, the notes of the folder in
 // the middle, and the note at the right, edited as rich text by the
-// display, with its commands in a toolbar and in the system menu.
+// display, with its commands in a toolbar and in the system menu; and
+// the question asked before an AI agent changes the notes.
 
 import {
   type App,
@@ -19,8 +20,10 @@ import {
 } from "viewwire";
 import { views } from "viewwire/jsx";
 import { type MenuArea, type MenuEntry, Settings } from "wireos";
+import { Questions } from "../../shared/src/confirm.ts";
 import { civilAt, dateAt, sameDate } from "../../shared/src/dates.ts";
 import { Presses } from "../../shared/src/presses.ts";
+import { QuestionSheet } from "../../shared/src/question.tsx";
 import { STEP } from "../../shared/src/stepper.tsx";
 import {
   type Region,
@@ -56,6 +59,7 @@ export type Msg =
   | { readonly kind: "search"; readonly text: string }
   | { readonly kind: "picked"; readonly id: string }
   | { readonly kind: "back" }
+  | { readonly kind: "answer"; readonly yes: boolean }
   | { readonly kind: "ignore" }
   | { readonly kind: "changed" };
 
@@ -152,6 +156,9 @@ export interface NotesAppOptions {
   readonly menu?: MenuArea;
   /** The user's settings of the notes; the defaults without. */
   readonly settings?: Settings<NotesSettings>;
+  /** The questions the notes' tools ask before a change, which the
+   * screen shows. */
+  readonly questions?: Questions;
 }
 
 /** The notes' screen over `notes`. */
@@ -159,6 +166,7 @@ export class NotesApp implements App<Msg> {
   private readonly now: () => number;
   private readonly menu: MenuArea | undefined;
   readonly settings: Settings<NotesSettings>;
+  readonly questions: Questions;
   private region: Region = regionOf();
   private width = 800;
   private folderId: string;
@@ -183,6 +191,7 @@ export class NotesApp implements App<Msg> {
     this.now = options.now ?? Date.now;
     this.menu = options.menu;
     this.settings = options.settings ?? Settings.local(NOTES_SETTINGS);
+    this.questions = options.questions ?? new Questions();
     this.folderId = notes.folders()[0]?.id ?? "";
     this.noteId = notes.listNotes(this.folderId)[0]?.id;
   }
@@ -196,6 +205,7 @@ export class NotesApp implements App<Msg> {
     this.notes.onChange(() => send({ kind: "changed" }));
     // The body text follows its size as the user moves it.
     this.settings.onChange(() => send({ kind: "changed" }));
+    this.questions.onChange(() => send({ kind: "changed" }));
     if (this.menu !== undefined) {
       this.menu.onPicked((id) => send({ kind: "picked", id }));
       this.menu.set(SYSTEM_MENU).catch((error: unknown) => {
@@ -291,6 +301,9 @@ export class NotesApp implements App<Msg> {
         break;
       case "back":
         this.pane = this.pane === "editor" ? "notes" : "folders";
+        break;
+      case "answer":
+        this.questions.answer(message.yes);
         break;
       case "ignore":
         break;
@@ -411,6 +424,14 @@ export class NotesApp implements App<Msg> {
             {panes}
           </Row>
           {this.sheet !== undefined && this.folderSheet(this.sheet)}
+          {this.questions.current !== undefined && (
+            <QuestionSheet
+              question={this.questions.current}
+              width={Math.min(360, this.width - 24)}
+              onAnswer={(yes): Msg => ({ kind: "answer", yes })}
+              ignore={{ kind: "ignore" }}
+            />
+          )}
         </Stack>
       </Widget>
     );

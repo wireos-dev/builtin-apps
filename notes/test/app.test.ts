@@ -1,9 +1,12 @@
 import { expect, test } from "bun:test";
 import { BENCH_CAPABILITIES, Bench } from "viewwire/testing";
 import type { MenuArea, MenuEntry } from "wireos";
+import { PROTOCOL_VERSION } from "wireos/mcp";
+import { Questions } from "../../shared/src/confirm.ts";
 import { NotesApp, SYSTEM_MENU } from "../src/app.tsx";
 import { MemoryFiles } from "../src/files.ts";
 import { Notes } from "../src/notes.ts";
+import { notesTools } from "../src/tools.ts";
 
 /** The system menu as a test sees it: what was set, and a pick. */
 class FakeMenu implements MenuArea {
@@ -204,4 +207,93 @@ test("the toolbar shows only while the note is edited", () => {
   bench.blurField();
   expect(bench.texts()).not.toContain("B");
   expect(bench.texts()).toContain("Delete");
+});
+
+/** The last text equal to `text` drawn, the one on top, and the color
+ * of what is filled under its middle, as of a button. */
+function lastDrawn(bench: Bench, text: string) {
+  const drawn = bench.draw();
+  const index = drawn.findLastIndex(
+    (one) => one.kind === "text" && one.text === text,
+  );
+  const [x, y, width, height] = drawn[index]?.rect ?? [0, 0, 0, 0];
+  const [cx, cy] = [x + width / 2, y + height / 2];
+  const fill = drawn
+    .slice(0, index)
+    .reverse()
+    .find(
+      ({ kind, rect: [left, top, w, h] = [0, 0, 0, 0] }) =>
+        kind === "fill" &&
+        cx >= left &&
+        cx <= left + w &&
+        cy >= top &&
+        cy <= top + h,
+    )?.color;
+  return { center: [cx, cy] as const, fill };
+}
+
+test("an agent's change is asked of the user first, over the notes", async () => {
+  const questions = new Questions();
+  const notes = new Notes(new MemoryFiles());
+  const bench = new Bench(new NotesApp(notes, { questions }), 1000, 700);
+  const tools = notesTools(notes, "0.9.0", { confirm: questions.ask });
+  const call = (name: string, args: Record<string, unknown>) =>
+    tools.handle({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name,
+        arguments: args,
+        _meta: {
+          "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
+          "io.modelcontextprotocol/clientCapabilities": {},
+        },
+      },
+    }) as Promise<{ result: { isError: boolean } }>;
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+  /** Taps the button `text` on top, that of the question. */
+  const tapLast = (text: string) => {
+    const [x, y] = lastDrawn(bench, text).center;
+    bench.tap(x, y);
+  };
+
+  const made = call("create_note", { markdown: "# Groceries\n- Milk" });
+  await settled();
+  bench.sync();
+  expect(bench.texts()).toContain("Add this note?");
+  expect(bench.texts()).toContain("Groceries");
+  expect(bench.texts()).toContain("In Notes");
+  // A tap beside the card answers nothing.
+  bench.tap(10, 690);
+  expect(bench.texts()).toContain("Add this note?");
+  expect(notes.listNotes()).toEqual([]);
+  tapLast("Add");
+  expect((await made).result.isError).toBe(false);
+  bench.sync();
+  expect(bench.texts()).not.toContain("Add this note?");
+  const [note] = notes.listNotes();
+  const id = note?.id ?? "";
+
+  const declined = call("delete_note", { id });
+  await settled();
+  bench.sync();
+  expect(bench.texts()).toContain("Delete this note?");
+  const [red, green] = lastDrawn(bench, "Delete").fill ?? [];
+  expect(red).toBeGreaterThan((green ?? 1) * 2);
+  tapLast("Cancel");
+  expect((await declined).result.isError).toBe(true);
+  bench.sync();
+  expect(bench.texts()).not.toContain("Delete this note?");
+  expect(notes.getNote(id)).toBeDefined();
+
+  const deleted = call("delete_note", { id });
+  await settled();
+  bench.sync();
+  tapLast("Delete");
+  expect((await deleted).result.isError).toBe(false);
+  bench.sync();
+  expect(bench.texts()).not.toContain("Delete this note?");
+  expect(notes.getNote(id)).toBeUndefined();
+  expect(bench.texts()).toContain("No Notes");
 });
