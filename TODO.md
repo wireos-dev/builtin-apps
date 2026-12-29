@@ -27,6 +27,11 @@ Planned work on the built-in apps, by app. Each item is marked `[ ]` or
 - [ ] Recurring events: every day, week, month, or year, with
   exceptions (P3)
 - [ ] Alerts before an event, as Reminders has for a reminder (P3)
+- [ ] Make an event by dragging with a mouse at once, without the long
+  press that a finger needs: ViewWire's pointer events would have to
+  say whether a pointer is a mouse, and a mouse not scroll by dragging (P3)
+- [ ] Scroll the hours while a drag that makes an event reaches the top
+  or the bottom of what shows (P3)
 
 ## Reminders
 
