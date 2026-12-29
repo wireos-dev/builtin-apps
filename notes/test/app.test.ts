@@ -109,7 +109,7 @@ test("folders are made, nested, renamed, and deleted", () => {
   expect(bench.texts()).not.toContain("Plans");
   bench.tapText("▸");
   bench.tapText("Plans");
-  expect(bench.texts()).toContain("S");
+  expect(bench.texts()).toContain("No Note");
   bench.tapText("Rename");
   bench.typeInto("Plans", "Ideas");
   bench.submit();
@@ -146,4 +146,44 @@ test("a narrow screen shows one pane at a time", () => {
   bench.tapText("New Note");
   expect(bench.texts()).toContain("‹ Notes");
   expect(bench.fields().some((field) => field.kind === "Rich")).toBe(true);
+});
+
+/** Presses the middle of `text` and releases it, the editor losing the
+ * focus in between, as the display's control does when the canvas is
+ * pressed. */
+function pressTool(bench: Bench, text: string) {
+  const [x, y, width, height] = bench.rectOf(text);
+  bench.pointer("down", x + width / 2, y + height / 2);
+  bench.blurField();
+  bench.pointer("up", x + width / 2, y + height / 2);
+}
+
+test("the toolbar shows only while the note is edited", () => {
+  const { bench, notes } = open();
+  const [folder] = notes.folders();
+  notes.createNote(folder?.id ?? "", "# Trip\npassport");
+  bench.sync();
+  bench.tapText("Trip");
+  expect(bench.texts()).not.toContain("B");
+  expect(bench.texts()).not.toContain("Title");
+  const top = editor(bench).rect;
+  // Typing into it focuses it.
+  bench.typeInto(editor(bench).layer, "# Trip\npassport\nshirt");
+  expect(bench.texts()).toContain("B");
+  expect(bench.texts()).toContain("Title");
+  // The note stays where it was.
+  expect(editor(bench).rect).toEqual(top);
+  // A press on the toolbar takes the focus, but the toolbar stays for the
+  // command, which gives it back.
+  pressTool(bench, "B");
+  expect(bench.fieldCommands()).toEqual([[editor(bench).layer, "Bold"]]);
+  expect(bench.texts()).toContain("B");
+  // A press elsewhere hides it.
+  bench.tapText("Folders");
+  expect(bench.texts()).not.toContain("B");
+  // The focus going without a press hides it too.
+  bench.typeInto(editor(bench).layer, "# Trip");
+  bench.blurField();
+  expect(bench.texts()).not.toContain("B");
+  expect(bench.texts()).toContain("Delete");
 });

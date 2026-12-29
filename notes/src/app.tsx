@@ -20,6 +20,7 @@ import {
 import { views } from "viewwire/jsx";
 import type { MenuArea, MenuEntry } from "wireos";
 import { civilAt, dateAt, sameDate } from "../../shared/src/dates.ts";
+import { Presses } from "../../shared/src/presses.ts";
 import { STEP } from "../../shared/src/stepper.tsx";
 import {
   type Region,
@@ -48,6 +49,8 @@ export type Msg =
   | { readonly kind: "newNote" }
   | { readonly kind: "deleteNote" }
   | { readonly kind: "edited"; readonly text: string }
+  | { readonly kind: "editing"; readonly on: boolean }
+  | { readonly kind: "pressed"; readonly toolbar: boolean }
   | { readonly kind: "command"; readonly command: EditCommand }
   | { readonly kind: "search"; readonly text: string }
   | { readonly kind: "picked"; readonly id: string }
@@ -91,6 +94,9 @@ const FOLDERS_WIDTH = 220;
 const LIST_WIDTH = 260;
 /** Narrower than this, one pane is shown at a time. */
 export const NARROW = 720;
+/** How tall a row of the toolbar is, shown or not, so that the note
+ * stays put when the toolbar shows. */
+const TOOLBAR_HEIGHT = 30;
 /** What a new note starts as: an empty title. */
 const NEW_NOTE = "# ";
 
@@ -160,6 +166,11 @@ export class NotesApp implements App<Msg> {
   private sheet: FolderSheet | undefined;
   /** Which pane a narrow screen shows. */
   private pane: "folders" | "notes" | "editor" = "notes";
+  /** Whether the editor has the keyboard focus. */
+  private editing = false;
+  /** Whether the last press was on the toolbar, which takes the focus
+   * from the editor until the command it sends gives it back. */
+  private toolbarPressed = false;
   readonly editor = FieldId.create();
   readonly folderField = FieldId.create();
 
@@ -248,6 +259,15 @@ export class NotesApp implements App<Msg> {
           this.notes.updateNote(this.noteId, message.text);
         }
         break;
+      case "editing":
+        this.editing = message.on;
+        if (message.on) {
+          this.toolbarPressed = false;
+        }
+        break;
+      case "pressed":
+        this.toolbarPressed = message.toolbar;
+        break;
       case "command":
         if (this.noteId !== undefined) {
           commands.editField(this.editor, message.command);
@@ -314,6 +334,8 @@ export class NotesApp implements App<Msg> {
     this.noteId = this.notes.createNote(this.folderId, NEW_NOTE).id;
     this.pane = "editor";
     commands.focusField(this.editor);
+    // The display reports the focus too, but the toolbar need not wait.
+    this.editing = true;
   }
 
   private openSheet(mode: FolderSheet["mode"], commands: Commands<Msg>): void {
@@ -367,13 +389,19 @@ export class NotesApp implements App<Msg> {
               : this.editorPane(true),
         ]
       : [this.foldersPane(false), this.listPane(false), this.editorPane(false)];
+    // The press box hears a press before the toolbar's box does.
     return (
-      <Stack sizing={FILL} style={{ backgroundColor: WHITE }}>
-        <Row sizing={FILL} gap={1} style={{ backgroundColor: SEPARATOR }}>
-          {panes}
-        </Row>
-        {this.sheet !== undefined && this.folderSheet(this.sheet)}
-      </Stack>
+      <Widget
+        widget={new Presses<Msg>({ kind: "pressed", toolbar: false })}
+        sizing={FILL}
+      >
+        <Stack sizing={FILL} style={{ backgroundColor: WHITE }}>
+          <Row sizing={FILL} gap={1} style={{ backgroundColor: SEPARATOR }}>
+            {panes}
+          </Row>
+          {this.sheet !== undefined && this.folderSheet(this.sheet)}
+        </Stack>
+      </Widget>
     );
   }
 
@@ -581,9 +609,17 @@ export class NotesApp implements App<Msg> {
     );
   }
 
+  /** Whether the toolbar shows: while the note is edited, or a press on
+   * the toolbar took the focus from it. */
+  get toolbarShown(): boolean {
+    return this.editing || this.toolbarPressed;
+  }
+
   private editorPane(narrow: boolean): View<Msg> {
     const note =
       this.noteId === undefined ? undefined : this.notes.getNote(this.noteId);
+    const shown = note !== undefined && this.toolbarShown;
+    const row = { width: "fill", height: TOOLBAR_HEIGHT } as const;
     const tool = ([command, label, short]: [EditCommand, string, string]) => (
       <Button
         colors={TOOL}
@@ -606,19 +642,30 @@ export class NotesApp implements App<Msg> {
         padding={Insets.all(12)}
         style={{ backgroundColor: WHITE }}
       >
-        <Row gap={6} vertical="center" sizing={FILL_WIDTH}>
+        <Row gap={6} vertical="center" sizing={row}>
           {narrow && (
             <Button colors={ACTION} onTap={{ kind: "back" }}>
               ‹ Notes
             </Button>
           )}
-          <Row gap={4} vertical="center" sizing={FILL_WIDTH}>
-            {[...FORMAT, ...EDIT].map(tool)}
-          </Row>
+          <Widget
+            widget={new Presses<Msg>({ kind: "pressed", toolbar: true })}
+            sizing={FILL}
+          >
+            <Row gap={4} vertical="center" sizing={FILL}>
+              {shown && [...FORMAT, ...EDIT].map(tool)}
+            </Row>
+          </Widget>
         </Row>
-        <Row gap={4} vertical="center" sizing={FILL_WIDTH}>
-          {[...STYLE, ...LISTS].map(tool)}
-          <Column sizing={FILL_WIDTH} />
+        <Row gap={4} vertical="center" sizing={row}>
+          <Widget
+            widget={new Presses<Msg>({ kind: "pressed", toolbar: true })}
+            sizing={FILL}
+          >
+            <Row gap={4} vertical="center" sizing={FILL}>
+              {shown && [...STYLE, ...LISTS].map(tool)}
+            </Row>
+          </Widget>
           {note !== undefined && (
             <Button colors={DANGER} onTap={{ kind: "deleteNote" }}>
               Delete
@@ -638,6 +685,7 @@ export class NotesApp implements App<Msg> {
             color={TEXT}
             padding={{ x: 4, y: 4 }}
             onChange={(text) => ({ kind: "edited", text })}
+            onFocus={(on) => ({ kind: "editing", on })}
             sizing={FILL}
           />
         )}
