@@ -123,3 +123,70 @@ test("search finds text in titles and notes, the latest first", () => {
   expect(calendar.search("_").length).toBe(0);
   expect(calendar.search("  ")).toEqual([]);
 });
+
+test("an update that is refused changes nothing", () => {
+  const { calendar, changes } = makeCalendar();
+  const event = calendar.create({ title: "Lunch", time: timed(0, 60_000) });
+  expect(() =>
+    calendar.update(event.id, { notes: "x".repeat(65_537) }),
+  ).toThrow("notes are text");
+  expect(() => calendar.update(event.id, { time: timed(0.5, 60_000) })).toThrow(
+    "whole milliseconds",
+  );
+  expect(() =>
+    calendar.update(event.id, {
+      time: { kind: "allDay", startDate: "2026-12-30", endDate: "2026-12-29" },
+    }),
+  ).toThrow("ends after it starts");
+  expect(() =>
+    calendar.update(event.id, { title: 7 as unknown as string }),
+  ).toThrow("title");
+  expect(calendar.get(event.id)).toEqual(event);
+  expect(changes.map((change) => change.kind)).toEqual(["created"]);
+  // Notes at the limit are kept, and a one-day all-day event is fine.
+  const kept = calendar.update(event.id, {
+    notes: "x".repeat(65_536),
+    time: { kind: "allDay", startDate: "2026-12-29", endDate: "2026-12-29" },
+  });
+  expect(calendar.get(event.id)).toEqual(kept);
+});
+
+test("days are listed only in a real time zone", () => {
+  const { calendar } = makeCalendar();
+  expect(() =>
+    calendar.listDays("2026-12-29", "2026-12-29", "Mars/Base"),
+  ).toThrow("no time zone Mars/Base");
+  expect(() => calendar.listDays("2026-12-29", "tomorrow", ZONE)).toThrow(
+    "no days",
+  );
+  // A whole leap year is not too many days.
+  expect(calendar.listDays("2028-01-01", "2028-12-31", ZONE)).toEqual([]);
+});
+
+test("all-day events are ordered by their first day, then by title", () => {
+  const { calendar } = makeCalendar();
+  const allDay = (title: string, startDate: string) =>
+    calendar.create({
+      title,
+      time: { kind: "allDay", startDate, endDate: "2026-12-31" },
+    });
+  allDay("Trip", "2026-12-29");
+  allDay("Holiday", "2026-12-31");
+  allDay("Conference", "2026-12-29");
+  allDay("Conference", "2026-12-29");
+  calendar.create({
+    title: "Breakfast",
+    time: timed(at("2026-12-31", 8), at("2026-12-31", 9)),
+  });
+  expect(
+    calendar
+      .listDays("2026-12-31", "2026-12-31", ZONE)
+      .map((event) => `${event.title} ${event.id}`),
+  ).toEqual([
+    "Conference id-3",
+    "Conference id-4",
+    "Trip id-1",
+    "Holiday id-2",
+    "Breakfast id-5",
+  ]);
+});
