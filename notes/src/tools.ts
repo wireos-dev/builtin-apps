@@ -1,7 +1,8 @@
 // The notes' operations as MCP tools, for an AI agent that reaches the
 // notes through the system (WireOS's design decision 30). The arguments
 // are checked against each tool's schema before its handler runs, and
-// again by the notes themselves.
+// again by the notes themselves. A tool that changes the notes asks the
+// user first, once its arguments are found valid.
 //
 // A message on the system channel is at most 64 KiB, and a note may be
 // 1 MiB, so a note is read in parts of READ_LENGTH characters, and
@@ -9,12 +10,16 @@
 // appended to with the rest.
 
 import { McpServer, type ObjectSchema, ToolError } from "wireos/mcp";
+import type { Confirm, Question } from "../../shared/src/confirm.ts";
 import {
   MAX_FOLDER_NAME,
   MAX_SEARCH_RESULTS,
   type NoteSummary,
   type Notes,
   NotesError,
+  checkFolderName,
+  checkMarkdown,
+  headline,
 } from "./notes.ts";
 
 /** The most characters of a note that one read returns. Each may take
@@ -104,8 +109,55 @@ function reported<T>(operation: () => T): T {
   }
 }
 
+/** How many lines `markdown` has, in words: "1 line", "3 lines". */
+export function lineCount(markdown: string): string {
+  const count = markdown === "" ? 0 : markdown.split("\n").length;
+  return `${count} ${count === 1 ? "line" : "lines"}`;
+}
+
+/** What the notes' tools need beyond the notes. */
+export interface NotesToolsOptions {
+  /** Asks the user before a change; without it, changes are made at
+   * once. */
+  readonly confirm?: Confirm;
+}
+
 /** An MCP server with the notes' tools. */
-export function notesTools(notes: Notes, version: string): McpServer {
+export function notesTools(
+  notes: Notes,
+  version: string,
+  options: NotesToolsOptions = {},
+): McpServer {
+  /** A note's title as the list shows it. */
+  const titled = (title: string) => (title === "" ? "New Note" : cut(title));
+  /** The folder `id` by the names of those it is in: "Work › Plans". */
+  const where = (id: string | null): string => {
+    const folders = notes.folders();
+    const names: string[] = [];
+    for (let at = id; at !== null;) {
+      const folder = folders.find((one) => one.id === at);
+      if (folder === undefined) {
+        throw new ToolError(`there is no folder ${at}`);
+      }
+      names.unshift(folder.name);
+      at = folder.parentId;
+    }
+    return names.join(" › ");
+  };
+  /** The note `id`, or the error that there is none. */
+  const noteOf = (id: string) => {
+    const note = notes.getNote(id);
+    if (note === undefined) {
+      throw new ToolError(`there is no note ${id}`);
+    }
+    return note;
+  };
+  /** Asks `question`, and throws if the user declines `what`. */
+  const confirmed = async (question: Question, what: string) => {
+    if (options.confirm !== undefined && !(await options.confirm(question))) {
+      throw new ToolError(`The user declined: ${what}`);
+    }
+  };
   /** The note `id` as read_note shows it, from `offset`. */
   const read = (id: string, offset = 0) => {
     const note = notes.getNote(id);
@@ -245,8 +297,9 @@ export function notesTools(notes: Notes, version: string): McpServer {
           destructiveHint: false,
           idempotentHint: false,
         },
+        asksUser: true,
       },
-      (args) => {
+      async (args) => {
         const { folderId, markdown } = args as {
           folderId?: string;
           markdown: string;
@@ -255,6 +308,18 @@ export function notesTools(notes: Notes, version: string): McpServer {
         if (folder === undefined) {
           throw new ToolError("there is no folder");
         }
+        const inFolder = where(folder);
+        reported(() => checkMarkdown(markdown));
+        const title = titled(headline(markdown)[0]);
+        await confirmed(
+          {
+            title: "Add this note?",
+            details: [title, `In ${inFolder}`],
+            confirm: "Add",
+            destructive: false,
+          },
+          `add the note ${JSON.stringify(title)}`,
+        );
         return read(reported(() => notes.createNote(folder, markdown)).id);
       },
     )
@@ -274,9 +339,26 @@ export function notesTools(notes: Notes, version: string): McpServer {
           destructiveHint: true,
           idempotentHint: true,
         },
+        asksUser: true,
       },
-      (args) => {
+      async (args) => {
         const { id, markdown } = args as { id: string; markdown: string };
+        const note = noteOf(id);
+        reported(() => checkMarkdown(markdown));
+        const [was, will] = [titled(note.title), titled(headline(markdown)[0])];
+        await confirmed(
+          {
+            title: "Change this note?",
+            details: [
+              was === will ? was : `${was} → ${will}`,
+              `In ${where(note.folderId)}`,
+              `${lineCount(note.markdown)} → ${lineCount(markdown)}`,
+            ],
+            confirm: "Save",
+            destructive: false,
+          },
+          `change the note ${JSON.stringify(was)}`,
+        );
         return read(reported(() => notes.updateNote(id, markdown)).id);
       },
     )
@@ -296,19 +378,36 @@ export function notesTools(notes: Notes, version: string): McpServer {
           destructiveHint: false,
           idempotentHint: false,
         },
+        asksUser: true,
       },
-      (args) => {
+      async (args) => {
         const { id, markdown } = args as { id: string; markdown: string };
-        const note = notes.getNote(id);
-        if (note === undefined) {
-          throw new ToolError(`there is no note ${id}`);
-        }
-        const before =
-          note.markdown === "" || note.markdown.endsWith("\n")
-            ? note.markdown
-            : `${note.markdown}\n`;
-        reported(() => notes.updateNote(id, before + markdown));
-        return read(id, before.length);
+        /** The note as it is now, to be added to after its last line. */
+        const before = () => {
+          const { markdown: text } = noteOf(id);
+          return text === "" || text.endsWith("\n") ? text : `${text}\n`;
+        };
+        const note = noteOf(id);
+        reported(() => checkMarkdown(before() + markdown));
+        const title = titled(note.title);
+        const first = headline(markdown)[0];
+        await confirmed(
+          {
+            title: "Add to this note?",
+            details: [
+              title,
+              `In ${where(note.folderId)}`,
+              `Adds ${lineCount(markdown)}${first === "" ? "" : `: ${cut(first)}`}`,
+            ],
+            confirm: "Add",
+            destructive: false,
+          },
+          `add to the note ${JSON.stringify(title)}`,
+        );
+        // The user may have written in the note while asked.
+        const start = before();
+        reported(() => notes.updateNote(id, start + markdown));
+        return read(id, start.length);
       },
     )
     .tool(
@@ -326,9 +425,22 @@ export function notesTools(notes: Notes, version: string): McpServer {
           destructiveHint: false,
           idempotentHint: true,
         },
+        asksUser: true,
       },
-      (args) => {
+      async (args) => {
         const { id, folderId } = args as { id: string; folderId: string };
+        const note = noteOf(id);
+        const [from, to] = [where(note.folderId), where(folderId)];
+        const title = titled(note.title);
+        await confirmed(
+          {
+            title: "Move this note?",
+            details: [title, `${from} → ${to}`],
+            confirm: "Move",
+            destructive: false,
+          },
+          `move the note ${JSON.stringify(title)}`,
+        );
         return shown(reported(() => notes.moveNote(id, folderId)));
       },
     )
@@ -347,9 +459,21 @@ export function notesTools(notes: Notes, version: string): McpServer {
           destructiveHint: true,
           idempotentHint: true,
         },
+        asksUser: true,
       },
-      (args) => {
+      async (args) => {
         const { id } = args as { id: string };
+        const note = noteOf(id);
+        const title = titled(note.title);
+        await confirmed(
+          {
+            title: "Delete this note?",
+            details: [title, `In ${where(note.folderId)}`],
+            confirm: "Delete",
+            destructive: true,
+          },
+          `delete the note ${JSON.stringify(title)}`,
+        );
         if (!notes.deleteNote(id)) {
           throw new ToolError(`there is no note ${id}`);
         }
@@ -375,9 +499,24 @@ export function notesTools(notes: Notes, version: string): McpServer {
           destructiveHint: false,
           idempotentHint: false,
         },
+        asksUser: true,
       },
-      (args) => {
+      async (args) => {
         const { name, parentId } = args as { name: string; parentId?: string };
+        const parent = parentId === undefined ? undefined : where(parentId);
+        const trimmed = reported(() => checkFolderName(name));
+        await confirmed(
+          {
+            title: "Add this folder?",
+            details: [
+              trimmed,
+              parent === undefined ? "At the top" : `In ${parent}`,
+            ],
+            confirm: "Add",
+            destructive: false,
+          },
+          `add the folder ${JSON.stringify(trimmed)}`,
+        );
         return reported(() => notes.createFolder(name, parentId ?? null));
       },
     );

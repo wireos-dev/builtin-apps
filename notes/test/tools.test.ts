@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { PROTOCOL_VERSION } from "wireos/mcp";
+import { ASKS_USER_KEY, PROTOCOL_VERSION } from "wireos/mcp";
+import { type Question, Questions } from "../../shared/src/confirm.ts";
 import { MemoryFiles } from "../src/files.ts";
 import { Notes } from "../src/notes.ts";
 import { READ_LENGTH, WRITE_LENGTH, notesTools } from "../src/tools.ts";
@@ -12,13 +13,27 @@ const META = {
 const uuid = (n: number) =>
   `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
-function setUp() {
+/** The notes and their tools, which ask `confirm` if given, keeping
+ * what it was asked; without it, they ask nothing. */
+function setUp(confirm?: (question: Question) => Promise<boolean>) {
   let id = 0;
   const clock = { now: Date.parse("2026-12-29T00:00:00Z") };
   const notes = new Notes(new MemoryFiles(() => clock.now), {
     newId: () => uuid(++id),
   });
-  const server = notesTools(notes, "0.7.0");
+  const asked: Question[] = [];
+  const server = notesTools(
+    notes,
+    "0.7.0",
+    confirm === undefined
+      ? {}
+      : {
+          confirm: async (question) => {
+            asked.push(question);
+            return confirm(question);
+          },
+        },
+  );
   /** Calls the tool `name`, and returns its result. */
   const call = async (name: string, args: Record<string, unknown>) => {
     const response = (await server.handle({
@@ -35,8 +50,11 @@ function setUp() {
     };
     return response.result;
   };
-  return { notes, clock, server, call };
+  return { notes, clock, server, call, asked };
 }
+
+/** Lets what waits on promises run. */
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function titles(result: { structuredContent?: unknown }): string[] {
   return (result.structuredContent as { notes: { title: string }[] }).notes.map(
@@ -181,7 +199,7 @@ test("a long note is written and read in parts", async () => {
 });
 
 test("what the notes refuse is told to the agent", async () => {
-  const { call } = setUp();
+  const { call, asked } = setUp(async () => true);
   const refusal = async (name: string, args: Record<string, unknown>) => {
     const result = await call(name, args);
     expect(result.isError, `${name} ${JSON.stringify(args)}`).toBe(true);
@@ -217,6 +235,164 @@ test("what the notes refuse is told to the agent", async () => {
   expect(await refusal("delete_note", { id: "not a uuid" })).toContain(
     "invalid arguments",
   );
+  expect(
+    await refusal("create_folder", { name: "Sub", parentId: missing }),
+  ).toContain("no folder");
+  // Nothing is asked of the user before the arguments are found valid;
+  // only the note made above was.
+  expect(asked.map((question) => question.title)).toEqual(["Add this note?"]);
+});
+
+test("the tools that change the notes say that they ask the user", async () => {
+  const { server } = setUp();
+  const response = (await server.handle({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/list",
+    params: { _meta: META },
+  })) as { result: { tools: { name: string; _meta?: object }[] } };
+  const asking = response.result.tools
+    .filter((tool) => tool._meta?.[ASKS_USER_KEY as never] === true)
+    .map((tool) => tool.name);
+  expect(asking).toEqual([
+    "create_note",
+    "update_note",
+    "append_to_note",
+    "move_note",
+    "delete_note",
+    "create_folder",
+  ]);
+});
+
+test("nothing is written until the user says yes", async () => {
+  const questions = new Questions();
+  const { notes, call } = setUp(questions.ask);
+  const made = call("create_note", { markdown: "# Groceries\n- Milk" });
+  await settled();
+  expect(questions.current).toEqual({
+    title: "Add this note?",
+    details: ["Groceries", "In Notes"],
+    confirm: "Add",
+    destructive: false,
+  });
+  expect(notes.listNotes()).toEqual([]);
+  questions.answer(true);
+  expect((await made).isError).toBe(false);
+  const [note] = notes.listNotes();
+  const id = note?.id ?? "";
+
+  // What the user writes while asked is kept, and added to.
+  const appended = call("append_to_note", { id, markdown: "- Bread" });
+  await settled();
+  expect(questions.current?.details).toEqual([
+    "Groceries",
+    "In Notes",
+    "Adds 1 line: Bread",
+  ]);
+  notes.updateNote(id, "# Groceries\n- Milk\n- Eggs");
+  questions.answer(true);
+  expect((await appended).structuredContent).toMatchObject({
+    markdown: "- Bread",
+    offset: 26,
+  });
+  expect(notes.getNote(id)?.markdown).toBe(
+    "# Groceries\n- Milk\n- Eggs\n- Bread",
+  );
+});
+
+test("what the user declines is not done, and the agent is told", async () => {
+  const { notes, call, asked } = setUp(async () => false);
+  const first = notes.folders()[0]?.id ?? "";
+  const declined = await call("create_note", { markdown: "Plans" });
+  expect(declined.isError).toBe(true);
+  expect(declined.content[0]?.text).toContain(
+    'The user declined: add the note "Plans"',
+  );
+  expect(notes.listNotes()).toEqual([]);
+
+  const work = notes.createFolder("Work");
+  const plans = notes.createFolder("Plans", work.id);
+  const { id } = notes.createNote(first, "# Trip\n- passport");
+  const expectations: [string, Record<string, unknown>, Question][] = [
+    [
+      "update_note",
+      { id, markdown: "# Travel\n- passport\n- shirt" },
+      {
+        title: "Change this note?",
+        details: ["Trip → Travel", "In Notes", "2 lines → 3 lines"],
+        confirm: "Save",
+        destructive: false,
+      },
+    ],
+    [
+      "append_to_note",
+      { id, markdown: "- shirt\n- hat" },
+      {
+        title: "Add to this note?",
+        details: ["Trip", "In Notes", "Adds 2 lines: shirt"],
+        confirm: "Add",
+        destructive: false,
+      },
+    ],
+    [
+      "move_note",
+      { id, folderId: plans.id },
+      {
+        title: "Move this note?",
+        details: ["Trip", "Notes → Work › Plans"],
+        confirm: "Move",
+        destructive: false,
+      },
+    ],
+    [
+      "delete_note",
+      { id },
+      {
+        title: "Delete this note?",
+        details: ["Trip", "In Notes"],
+        confirm: "Delete",
+        destructive: true,
+      },
+    ],
+    [
+      "create_folder",
+      { name: " Ideas ", parentId: work.id },
+      {
+        title: "Add this folder?",
+        details: ["Ideas", "In Work"],
+        confirm: "Add",
+        destructive: false,
+      },
+    ],
+  ];
+  for (const [index, [name, args, question]] of expectations.entries()) {
+    const result = await call(name, args);
+    expect(result.isError, name).toBe(true);
+    expect(result.content[0]?.text).toContain("The user declined");
+    expect(asked[index + 1]).toEqual(question);
+  }
+  expect(notes.getNote(id)).toMatchObject({
+    folderId: first,
+    markdown: "# Trip\n- passport",
+  });
+  expect(notes.folders().map((folder) => folder.name)).toEqual([
+    "Notes",
+    "Work",
+    "Plans",
+  ]);
+  const top = await call("create_folder", { name: "Ideas" });
+  expect(top.isError).toBe(true);
+  expect(asked.at(-1)?.details).toEqual(["Ideas", "At the top"]);
+});
+
+test("reading the notes asks nothing", async () => {
+  const { notes, call, asked } = setUp(async () => false);
+  const { id } = notes.createNote(notes.folders()[0]?.id ?? "", "Hello");
+  await call("list_folders", {});
+  await call("list_notes", {});
+  await call("search_notes", { text: "hello" });
+  await call("read_note", { id });
+  expect(asked).toEqual([]);
 });
 
 test("a part of a note fits in a message of the system channel", async () => {

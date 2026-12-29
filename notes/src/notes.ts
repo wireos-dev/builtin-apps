@@ -108,7 +108,7 @@ export class Notes {
 
   createFolder(name: string, parentId: string | null = null): Folder {
     const parent = parentId === null ? "" : this.folderPath(parentId);
-    const path = join(parent, this.freeName(parent, checkName(name)));
+    const path = join(parent, this.freeName(parent, checkFolderName(name)));
     const id = this.newId();
     this.files.makeDirectory(path);
     this.files.write(join(path, ID_FILE), id);
@@ -119,7 +119,7 @@ export class Notes {
   renameFolder(id: string, name: string): Folder {
     const path = this.folderPath(id);
     const parent = path.split("/").slice(0, -1).join("/");
-    const wanted = checkName(name);
+    const wanted = checkFolderName(name);
     if (wanted !== basename(path)) {
       this.files.move(path, join(parent, this.freeName(parent, wanted)));
       this.changed("updated", "folder", id);
@@ -358,7 +358,9 @@ function parentOf(path: string): string {
   return path.slice(0, Math.max(path.lastIndexOf("/"), 0));
 }
 
-function checkName(name: unknown): string {
+/** `name` trimmed, as a folder's name; throws a `NotesError` if it
+ * cannot be one. */
+export function checkFolderName(name: unknown): string {
   const trimmed = typeof name === "string" ? name.trim() : "";
   if (
     trimmed === "" ||
@@ -375,7 +377,8 @@ function checkName(name: unknown): string {
   return trimmed;
 }
 
-function checkMarkdown(markdown: unknown): string {
+/** `markdown`, as a note; throws a `NotesError` if it cannot be one. */
+export function checkMarkdown(markdown: unknown): string {
   if (typeof markdown !== "string" || markdown.length > MAX_NOTE_LENGTH) {
     throw new NotesError("invalid", "a note is text of at most 1 MiB");
   }
