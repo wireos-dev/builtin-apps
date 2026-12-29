@@ -75,6 +75,9 @@ first the calculator. Apps that only show what ViewWire can do belong in
 - `./scripts/check.sh` must pass before committing. The main CI is in the
   `wireos` repository, which builds and tests every app.
 - Keep commits small and self-contained: most 100 to 300 lines.
+- Planned work is tracked in [TODO.md](TODO.md), by app, each item
+  marked `[ ]` or `[x]` and ending with its priority, `(P1)`, `(P2)`,
+  or `(P3)`.
 - Never commit what a tool generates, such as `node_modules`, nor a
   file over 512 KiB: a mistaken commit stays in the history for good,
   since history is never rewritten with a force push. Look at
