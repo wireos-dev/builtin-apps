@@ -22,12 +22,10 @@ import {
   type CivilTime,
   addDays,
   civilAt,
-  dateAt,
   daysBetween,
   formatDate,
   instantOf,
   parseDate,
-  sameDate,
 } from "../../shared/src/dates.ts";
 import {
   type Region,
@@ -37,6 +35,7 @@ import {
 } from "../../shared/src/region.ts";
 import { STEP, Stepper } from "../../shared/src/stepper.tsx";
 import { Tap } from "../../shared/src/tap.ts";
+import { dueText } from "./due.ts";
 import {
   type Due,
   type Reminder,
@@ -345,33 +344,6 @@ export class RemindersApp implements App<Msg> {
     }
   }
 
-  /** When `due` is, as the user reads it, and whether it is past. */
-  private dueText(due: Due): [text: string, past: boolean] {
-    const today = dateAt(this.now(), this.zone);
-    const day = (date: CivilDate) => {
-      if (sameDate(date, today)) {
-        return "Today";
-      }
-      if (sameDate(date, addDays(today, 1))) {
-        return "Tomorrow";
-      }
-      return formatDay(date, this.region, {
-        weekday: "short",
-        month: "short",
-        day: "numeric",
-      });
-    };
-    if (due.kind === "date") {
-      const date = parseDate(due.date) ?? today;
-      return [day(date), daysBetween(today, date) < 0];
-    }
-    const at = civilAt(due.at, this.zone);
-    return [
-      `${day(at.date)}, ${formatTime(at.time, this.region)}`,
-      due.at < this.now(),
-    ];
-  }
-
   view(): View<Msg> {
     const list = this.reminders.list(this.showCompleted, this.zone);
     return (
@@ -447,7 +419,7 @@ export class RemindersApp implements App<Msg> {
 
   private row(reminder: Reminder): View<Msg> {
     const done = reminder.completed !== null;
-    const due = reminder.due && this.dueText(reminder.due);
+    const due = reminder.due && dueText(reminder.due, this.region, this.now());
     return (
       <Row
         sizing={FILL_WIDTH}
