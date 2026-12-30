@@ -104,7 +104,7 @@ export const NARROW = 720;
 const TOOLBAR_HEIGHT = 30;
 
 /** The editing commands, as the toolbar shows them; the system menu
- * shows the lists and the edits. */
+ * shows undo and redo. */
 const FORMAT: readonly [EditCommand, string, string][] = [
   ["title", "Title", "Title"],
   ["heading", "Heading", "Heading"],
@@ -135,9 +135,9 @@ const COMMANDS = [...FORMAT, ...STYLE, ...LISTS, ...EDIT];
 const items = (commands: readonly [EditCommand, string, string][]) =>
   commands.map(([id, label]) => ({ id, label }));
 
-/** The system menu the app sets. The text's format and style are left
- * to the toolbar: one system menu holds what a Mac spreads over several
- * menus in its menu bar, and with them it was too long to use. */
+/** The system menu the app sets. The text's format, style, and lists
+ * are left to the toolbar: one system menu holds what a Mac spreads over
+ * several menus in its menu bar, and with them it was too long to use. */
 export const SYSTEM_MENU: readonly MenuEntry[] = [
   {
     label: "Note",
@@ -147,7 +147,6 @@ export const SYSTEM_MENU: readonly MenuEntry[] = [
       { id: "folder.new", label: "New Folder" },
     ],
   },
-  { label: "Lists", items: items(LISTS) },
   { label: "Edit", items: items(EDIT) },
 ];
 

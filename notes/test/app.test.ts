@@ -66,15 +66,11 @@ test("a new note is written in the editor and listed by its first line", () => {
 test("the toolbar and the system menu format the note", () => {
   const { bench, menu } = open();
   expect(menu.entries).toEqual(SYSTEM_MENU);
-  // The text's format and style are the toolbar's only.
-  expect(menu.entries.map((entry) => entry.label)).toEqual([
-    "Note",
-    "Lists",
-    "Edit",
-  ]);
+  // The text's format, style, and lists are the toolbar's only.
+  expect(menu.entries.map((entry) => entry.label)).toEqual(["Note", "Edit"]);
   bench.tapText("New Note");
   bench.tapText("B");
-  menu.pick("checklist");
+  bench.tapText("☐");
   bench.sync();
   const layer = editor(bench).layer;
   expect(bench.fieldCommands()).toEqual([
