@@ -99,8 +99,8 @@ const FOLDERS_WIDTH = 220;
 const LIST_WIDTH = 260;
 /** Narrower than this, one pane is shown at a time. */
 export const NARROW = 720;
-/** How tall a row of the toolbar is, shown or not, so that the note
- * stays put when the toolbar shows. */
+/** How tall a row of the toolbar is: as tall as a button, picked so
+ * that the two rows line up whatever each holds. */
 const TOOLBAR_HEIGHT = 30;
 
 /** The editing commands, as the toolbar shows them; the system menu
@@ -178,9 +178,14 @@ export class NotesApp implements App<Msg> {
   private pane: "folders" | "notes" | "editor" = "notes";
   /** Whether the editor has the keyboard focus. */
   private editing = false;
-  /** Whether the last press was on the toolbar, which takes the focus
-   * from the editor until the command it sends gives it back. */
-  private toolbarPressed = false;
+  /** Whether the commands give the editor the focus back: a press on
+   * the toolbar took it from the editor while the note was edited. A
+   * tool pressed while it was not edited formats the note without the
+   * focus, so that no on-screen keyboard comes up for it. */
+  private focusBack = false;
+  /** `focusBack` as it was before the press being handled, which the
+   * box around the whole screen hears first and resets it for. */
+  private focusBackBefore = false;
   readonly editor = FieldId.create();
   readonly folderField = FieldId.create();
 
@@ -282,14 +287,25 @@ export class NotesApp implements App<Msg> {
       case "editing":
         this.editing = message.on;
         if (message.on) {
-          this.toolbarPressed = false;
+          this.focusBack = false;
         }
         break;
       case "pressed":
-        this.toolbarPressed = message.toolbar;
+        // The display takes the focus from the editor after the press is
+        // reported, so a press that ends editing finds it still on; and a
+        // second tool pressed before the focus is back keeps it coming.
+        if (message.toolbar) {
+          this.focusBack = this.editing || this.focusBackBefore;
+        } else {
+          this.focusBackBefore = this.focusBack;
+          this.focusBack = false;
+        }
         break;
       case "command":
         if (this.noteId !== undefined) {
+          if (this.focusBack) {
+            commands.focusField(this.editor);
+          }
           commands.editField(this.editor, message.command);
         }
         break;
@@ -641,16 +657,12 @@ export class NotesApp implements App<Msg> {
     );
   }
 
-  /** Whether the toolbar shows: while the note is edited, or a press on
-   * the toolbar took the focus from it. */
-  get toolbarShown(): boolean {
-    return this.editing || this.toolbarPressed;
-  }
-
   private editorPane(narrow: boolean): View<Msg> {
     const note =
       this.noteId === undefined ? undefined : this.notes.getNote(this.noteId);
-    const shown = note !== undefined && this.toolbarShown;
+    // The toolbar shows whenever a note is, edited or not: formatting
+    // needs no keyboard, on-screen or not.
+    const shown = note !== undefined;
     const row = { width: "fill", height: TOOLBAR_HEIGHT } as const;
     const tool = ([command, label, short]: [EditCommand, string, string]) => (
       <Button

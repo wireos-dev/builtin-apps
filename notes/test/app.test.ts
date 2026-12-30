@@ -181,34 +181,77 @@ test("a second tool works while the editor has not the focus back", () => {
   ]);
 });
 
-test("the toolbar shows only while the note is edited", () => {
+test("the toolbar shows whenever a note is open, edited or not", () => {
+  const { bench, notes, menu } = open();
+  const [folder] = notes.folders();
+  notes.createNote(folder?.id ?? "", "# Trip\npassport");
+  bench.sync();
+  bench.tapText("Trip");
+  expect(bench.texts()).toContain("B");
+  expect(bench.texts()).toContain("Title");
+  const top = editor(bench).rect;
+  bench.typeInto(editor(bench).layer, "# Trip\npassport\nshirt");
+  expect(editor(bench).rect).toEqual(top);
+  // A press elsewhere, or the focus going without a press, as an
+  // on-screen keyboard dismissed, leaves it.
+  bench.tapText("Folders");
+  expect(bench.texts()).toContain("B");
+  bench.typeInto(editor(bench).layer, "# Trip");
+  bench.blurField();
+  expect(bench.texts()).toContain("B");
+  expect(bench.texts()).toContain("Delete");
+  // With no note there is nothing to format.
+  menu.pick("note.delete");
+  bench.sync();
+  expect(bench.texts()).toContain("No Note");
+  expect(bench.texts()).not.toContain("B");
+});
+
+test("a tool pressed while the note is edited gives the editor the focus back", () => {
   const { bench, notes } = open();
   const [folder] = notes.folders();
   notes.createNote(folder?.id ?? "", "# Trip\npassport");
   bench.sync();
   bench.tapText("Trip");
-  expect(bench.texts()).not.toContain("B");
-  expect(bench.texts()).not.toContain("Title");
-  const top = editor(bench).rect;
-  // Typing into it focuses it.
   bench.typeInto(editor(bench).layer, "# Trip\npassport\nshirt");
-  expect(bench.texts()).toContain("B");
-  expect(bench.texts()).toContain("Title");
-  // The note stays where it was.
-  expect(editor(bench).rect).toEqual(top);
-  // A press on the toolbar takes the focus, but the toolbar stays for the
-  // command, which gives it back.
+  const layer = editor(bench).layer;
   pressTool(bench, "B");
-  expect(bench.fieldCommands()).toEqual([[editor(bench).layer, "Bold"]]);
-  expect(bench.texts()).toContain("B");
-  // A press elsewhere hides it.
-  bench.tapText("Folders");
-  expect(bench.texts()).not.toContain("B");
-  // The focus going without a press hides it too.
-  bench.typeInto(editor(bench).layer, "# Trip");
+  expect(bench.fieldCommands()).toEqual([[layer, "Bold"]]);
+  expect(bench.display.keyboardFocus).toBe(layer);
+  // A web display reports the press and the tap at once, and the blur
+  // only at its next frame: the app sends the command believing the
+  // editor focused, and must ask for the focus all the same.
+  const [x, y, width, height] = bench.rectOf("I");
+  bench.pointer("down", x + width / 2, y + height / 2);
+  bench.display.blurTextField(layer);
+  bench.pointer("up", x + width / 2, y + height / 2);
+  expect(bench.fieldCommands()).toEqual([[layer, "Italic"]]);
+  expect(bench.display.keyboardFocus).toBe(layer);
+});
+
+test("a tool pressed while the note is not edited formats it without the focus", () => {
+  const { bench, notes } = open();
+  const [folder] = notes.folders();
+  notes.createNote(folder?.id ?? "", "# Trip\npassport");
+  bench.sync();
+  bench.tapText("Trip");
+  const layer = editor(bench).layer;
+  // Never edited: an iPad would bring up its on-screen keyboard for the
+  // focus, which formatting does not need.
+  pressTool(bench, "Heading");
+  expect(bench.fieldCommands()).toEqual([[layer, "Heading"]]);
+  expect(bench.display.keyboardFocus).not.toBe(layer);
+  // Edited, and then the focus gone without a press, as when an iPad's
+  // on-screen keyboard is dismissed.
+  bench.typeInto(layer, "# Trip\npassport\nshirt");
   bench.blurField();
-  expect(bench.texts()).not.toContain("B");
-  expect(bench.texts()).toContain("Delete");
+  pressTool(bench, "B");
+  pressTool(bench, "☐");
+  expect(bench.fieldCommands()).toEqual([
+    [layer, "Bold"],
+    [layer, "Checklist"],
+  ]);
+  expect(bench.display.keyboardFocus).not.toBe(layer);
 });
 
 /** The last text equal to `text` drawn, the one on top, and the color
