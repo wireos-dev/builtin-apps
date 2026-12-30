@@ -153,6 +153,15 @@ const QUARTERS = (24 * 60) / TIME_STEP;
 export const LONG_PRESS_MS = 450;
 const SELECTION_BACKGROUND = rgba(0, 0x7a / 0xff, 1, 0.25);
 
+/** A screen narrower than this, in logical pixels, has the header in
+ * two rows: the one row of modes and steps is about 445 wide at these
+ * fonts (measured on the web display), which with the padding does not
+ * fit a phone held upright, 375 to 440 wide. */
+export const NARROW_WIDTH = 480;
+/** How much taller the header is in two rows: a button's height, 36,
+ * and the gap between the rows. */
+const NARROW_EXTRA = 36 + 8;
+
 const FILL = { width: "fill", height: "fill" } as const;
 const FILL_WIDTH = { width: "fill", height: "fit" } as const;
 
@@ -588,52 +597,88 @@ export class CalendarApp implements App<Msg> {
     );
   }
 
-  /** The modes to choose from, the steps, and the title below them. */
+  /** Whether the screen is too narrow for the header in one row. */
+  private get narrow(): boolean {
+    return this.viewport[0] < NARROW_WIDTH;
+  }
+
+  /** The modes to choose from, the steps, and the title below them. On
+   * a narrow screen, the modes with Today and + above, and the title
+   * with ‹ and › below. */
   private header(title: string): View<Msg> {
     const modes: [Mode, string][] = [
       ["day", "Day"],
       ["week", "Week"],
       ["month", "Month"],
     ];
+    const modeButtons = (
+      <Row gap={2}>
+        {modes.map(([mode, name]) => (
+          <Button
+            colors={mode === this.mode ? SELECTED : BUTTON}
+            onTap={{ kind: "show", mode }}
+          >
+            {name}
+          </Button>
+        ))}
+      </Row>
+    );
+    const titleLabel = (
+      <Label font={TITLE_FONT} color={TEXT} sizing={FILL_WIDTH}>
+        {title}
+      </Label>
+    );
+    const previous = (
+      <Button colors={BUTTON} onTap={{ kind: "previous" }}>
+        ‹
+      </Button>
+    );
+    const today = (
+      <Button colors={BUTTON} onTap={{ kind: "today" }}>
+        Today
+      </Button>
+    );
+    const next = (
+      <Button colors={BUTTON} onTap={{ kind: "next" }}>
+        ›
+      </Button>
+    );
+    const create = (
+      <Button colors={CREATE} gloss onTap={{ kind: "newEvent" }}>
+        +
+      </Button>
+    );
+    if (this.narrow) {
+      return (
+        <Column gap={8} sizing={FILL_WIDTH}>
+          <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
+            {modeButtons}
+            <Column sizing={FILL_WIDTH} />
+            {today}
+            {create}
+          </Row>
+          <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
+            {titleLabel}
+            {previous}
+            {next}
+          </Row>
+        </Column>
+      );
+    }
     return (
       <Column gap={8} sizing={FILL_WIDTH}>
         <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
-          <Row gap={2}>
-            {modes.map(([mode, name]) => (
-              <Button
-                colors={mode === this.mode ? SELECTED : BUTTON}
-                onTap={{ kind: "show", mode }}
-              >
-                {name}
-              </Button>
-            ))}
-          </Row>
+          {modeButtons}
           <Column sizing={FILL_WIDTH} />
-          {this.steps()}
+          <Row gap={8} vertical="center">
+            {previous}
+            {today}
+            {next}
+            {create}
+          </Row>
         </Row>
-        <Label font={TITLE_FONT} color={TEXT} sizing={FILL_WIDTH}>
-          {title}
-        </Label>
+        {titleLabel}
       </Column>
-    );
-  }
-
-  private steps(): View<Msg> {
-    return (
-      <Row gap={8} vertical="center">
-        <Button colors={BUTTON} onTap={{ kind: "previous" }}>
-          ‹
-        </Button>
-        <Button colors={BUTTON} onTap={{ kind: "today" }}>
-          Today
-        </Button>
-        <Button colors={BUTTON} onTap={{ kind: "next" }}>
-          ›
-        </Button>
-        <Button colors={CREATE} gloss onTap={{ kind: "newEvent" }}>
-          +
-        </Button>
-      </Row>
     );
   }
 
@@ -667,7 +712,8 @@ export class CalendarApp implements App<Msg> {
       month: "long",
       year: "numeric",
     });
-    const cellHeight = (this.viewport[1] - 146) / 6;
+    const header = 146 + (this.narrow ? NARROW_EXTRA : 0);
+    const cellHeight = (this.viewport[1] - header) / 6;
     const chips = Math.max(
       Math.floor((cellHeight - 30) / (CHIP_HEIGHT + 2)),
       1,

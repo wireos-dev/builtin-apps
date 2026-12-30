@@ -736,3 +736,37 @@ test("an agent's change is asked of the user first, over the calendar", async ()
   expect(bench.texts()).not.toContain("Delete this event?");
   expect(calendar.search("Lunch")).toHaveLength(1);
 });
+
+test("on a phone held upright the header has two rows, all on the screen", () => {
+  const { bench } = open();
+  // Playwright's iPhone 13, 390 by 844 logical pixels.
+  bench.resize(390, 844);
+  bench.sync();
+  const drawn = (text: string) => {
+    const found = bench.display
+      .draw(bench.now)
+      .filter((one) => one.kind === "text" && one.text === text);
+    expect(found.length).toBeGreaterThan(0);
+    const [x, y, width, height] = found[0]?.rect ?? [NaN, NaN, NaN, NaN];
+    return { x, y, right: x + width, middle: y + height / 2 };
+  };
+  const buttons = ["Day", "Week", "Month", "Today", "+", "‹", "›"];
+  for (const text of buttons) {
+    const { x, right } = drawn(text);
+    expect(x).toBeGreaterThanOrEqual(0);
+    expect(right).toBeLessThanOrEqual(390);
+  }
+  // The modes, Today, and + are in the first row; the title, ‹, and ›
+  // in the second.
+  const first = drawn("Day").middle;
+  expect(drawn("+").middle).toBeCloseTo(first, 0);
+  expect(drawn("Today").middle).toBeCloseTo(first, 0);
+  const second = drawn("‹").middle;
+  expect(second).toBeGreaterThan(first + 20);
+  expect(drawn("›").middle).toBeCloseTo(second, 0);
+  expect(drawn("December 2026").right).toBeLessThan(drawn("‹").x);
+  // A wide screen keeps them in one row.
+  bench.resize(800, 700);
+  bench.sync();
+  expect(drawn("‹").middle).toBeCloseTo(drawn("Day").middle, 0);
+});
