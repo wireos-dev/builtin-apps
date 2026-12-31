@@ -10,6 +10,8 @@ export const STEP = {
   text: hex(0x007aff),
 };
 
+/** The value's text: 15, the subheadline of iOS's Human Interface
+ * Guidelines, as a sheet's smaller text. */
 const VALUE_FONT: Font = { size: 15 };
 /** The space between the arrows and the value, in logical pixels:
  * picked. */

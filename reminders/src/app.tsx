@@ -42,6 +42,8 @@ import {
   SHEET_PADDING,
   SHEET_RADIUS,
   SHEET_SCRIM,
+  SHEET_FIELD_FONT,
+  SHEET_SMALL_FONT,
   SHEET_TITLE_FONT,
   sheetWidth,
 } from "../../shared/src/question.tsx";
@@ -89,6 +91,9 @@ const FIELD = hex(0xf2f2f7);
 const DANGER = { ...STEP, text: RED };
 const TOGGLE = { off: hex(0xe5e5ea), on: hex(0x34c759), knob: WHITE };
 
+/** The sizes of the text styles of iOS's Human Interface Guidelines: the
+ * title, Title 1's 28, bold; a reminder, Callout's 16; and smaller
+ * text, such as when a reminder is due, Caption 1's 12. */
 const TITLE_FONT: Font = { size: 28, weight: 700 };
 const ROW_FONT: Font = { size: 16 };
 const SMALL_FONT: Font = { size: 12 };
@@ -111,7 +116,8 @@ const SEPARATOR_HEIGHT = 1;
 const ALERT_PADDING = 12;
 const ALERT_RADIUS = 10;
 const LINE_GAP = 2;
-const ALERT_TITLE_FONT: Font = { size: 16, weight: 600 };
+/** An alert's title: a reminder's text, `ROW_FONT`, semibold. */
+const ALERT_TITLE_FONT: Font = { ...ROW_FONT, weight: 600 };
 /** A reminder's row: the space around it, and between the circle and
  * the text. */
 const ROW_PADDING = 10;
@@ -120,14 +126,12 @@ const ROW_GAP = 12;
  * ring two pixels thick, around a white disc, or filled with a check. */
 const CIRCLE = 24;
 const CIRCLE_RING = 2;
+/** The check in a completed reminder's circle: picked to fill most of
+ * `CIRCLE`. */
 const CHECK_FONT: Font = { size: 14, weight: 700 };
 /** The sheet is wider than a question, for the steppers of the day and
  * the time side by side with their words. */
 const SHEET_WIDTH = 400;
-/** The text of the sheet's title field, 17, the body text of iOS's Human
- * Interface Guidelines; and of its notes and switches. */
-const SHEET_FIELD_FONT: Font = { size: 17 };
-const SHEET_SMALL_FONT: Font = { size: 15 };
 /** How many lines the notes' field shows. */
 const NOTES_LINES = 3;
 /** The width of the day's value in its stepper, "Wed, Dec 31, 2026", and

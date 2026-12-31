@@ -43,6 +43,8 @@ const COLUMNS = 4;
 const ROWS = 5;
 export const GRID_WIDTH = KEY_SIZE * COLUMNS + KEY_GAP * (COLUMNS - 1);
 const GRID_HEIGHT = KEY_SIZE * ROWS + KEY_GAP * (ROWS - 1);
+/** The size of a key's text and of the readout's, at its largest: picked
+ * near iOS's Calculator on a phone. */
 const KEY_FONT_SIZE = 28;
 export const DISPLAY_FONT_SIZE = 56;
 /** Width of a digit as a fraction of the font size. The display's font is

@@ -62,6 +62,8 @@ import {
   SHEET_PADDING,
   SHEET_RADIUS,
   SHEET_SCRIM,
+  SHEET_FIELD_FONT,
+  SHEET_SMALL_FONT,
   SHEET_TITLE_FONT,
   sheetWidth,
 } from "../../shared/src/question.tsx";
@@ -148,6 +150,10 @@ const CREATE = SELECTED;
 export const CREATE_SHINE_DELAY_MS = 800;
 const TOGGLE = { off: hex(0xe5e5ea), on: hex(0x34c759), knob: WHITE };
 
+/** The sizes of the text styles of iOS's Human Interface Guidelines: the
+ * title, Title 2's 22, bold; the days' numbers and names, Footnote's
+ * 13; and events in small boxes and the smallest labels, Caption 2's
+ * 11. */
 const TITLE_FONT: Font = { size: 22, weight: 700 };
 const DAY_FONT: Font = { size: 13 };
 const CHIP_FONT: Font = { size: 11 };
@@ -221,10 +227,6 @@ const TIME_WIDTH = 76;
  * two steppers. */
 const WHEN_GAP = 4;
 const STEPPER_GAP = 12;
-/** The text of the sheet's title field, 17, the body text of iOS's Human
- * Interface Guidelines; and of its switch. */
-const SHEET_FIELD_FONT: Font = { size: 17 };
-const SHEET_SMALL_FONT: Font = { size: 15 };
 /** The corners of a text field. */
 const FIELD_RADIUS = 8;
 /** The steps of the pickers in the sheet, and of a range of hours

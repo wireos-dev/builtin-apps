@@ -66,8 +66,15 @@ const ELLIPSIS = "\u2026";
 /** A sheet's title: 17, the body text of iOS's Human Interface
  * Guidelines, semibold, as an alert's title. */
 export const SHEET_TITLE_FONT: Font = { size: 17, weight: 600 };
-const FIRST_FONT: Font = { size: 15, weight: 600 };
-const DETAIL_FONT: Font = { size: 15 };
+/** The text of a sheet's fields that are typed in, 17, the body text of
+ * iOS's Human Interface Guidelines; and of its smaller text, such as a
+ * switch's words or a field of notes, 15, their subheadline. */
+export const SHEET_FIELD_FONT: Font = { size: 17 };
+export const SHEET_SMALL_FONT: Font = { size: 15 };
+/** The first line of what a question is about, and its details: the
+ * subheadline of iOS's Human Interface Guidelines, the first semibold. */
+const FIRST_FONT: Font = { ...SHEET_SMALL_FONT, weight: 600 };
+const DETAIL_FONT: Font = SHEET_SMALL_FONT;
 const FILL_WIDTH = { width: "fill", height: "fit" } as const;
 
 /** How wide a sheet is on a screen `width` wide: `widest`, or less on a
