@@ -4,7 +4,7 @@ import { BENCH_CAPABILITIES, Bench } from "viewwire/testing";
 import { Settings } from "wireos";
 import { ATTRIBUTION, NO_LOCATION, WeatherApp } from "../src/app.tsx";
 import { WEATHER_SETTINGS } from "../src/settings.ts";
-import { FORECAST_HOST, Weather } from "../src/weather.ts";
+import { FORECAST_HOST, Weather, glyphOf } from "../src/weather.ts";
 import forecast from "./forecast.json" with { type: "json" };
 import places from "./places.json" with { type: "json" };
 
@@ -50,6 +50,16 @@ test("Celsius is shown where the language says so", async () => {
   await settled();
   bench.sync();
   expect(bench.texts()).toContain("10°");
+});
+
+test("the hours after sunset show the night's glyph, as the weather now does", async () => {
+  const { bench } = open();
+  await settled();
+  bench.sync();
+  // Clear at 19:00 and after, in the dark: the card and the next hours.
+  const night = bench.texts().filter((text) => text === glyphOf(0, false));
+  expect(night.length).toBeGreaterThan(1);
+  expect(bench.texts()).not.toContain(glyphOf(0, true));
 });
 
 test("a failed fetch says why, keeps nothing hidden, and is tried again", async () => {

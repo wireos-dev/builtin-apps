@@ -515,7 +515,7 @@ export class WeatherApp implements App<Msg> {
                   {index === 0 ? "Now" : this.hourLabel(hour.time)}
                 </Label>
                 <Label font={{ size: 22 }} color={TEXT}>
-                  {glyphOf(hour.code)}
+                  {glyphOf(hour.code, hour.isDay)}
                 </Label>
                 <Label font={ROW_FONT} color={TEXT}>
                   {formatTemperature(hour.temperature, unit)}

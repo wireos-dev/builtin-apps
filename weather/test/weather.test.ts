@@ -1,5 +1,7 @@
 // forecast.json and places.json are answers of Open-Meteo
-// (https://open-meteo.com), fetched on 2026-12-31, under CC BY 4.0.
+// (https://open-meteo.com), fetched on 2026-12-31, under CC BY 4.0;
+// forecast.json's hourly is_day was added later, from its sunrise and
+// sunset.
 
 import { expect, test } from "bun:test";
 import {
@@ -46,6 +48,13 @@ test("a forecast is read from Open-Meteo's answer", () => {
     isDay: false,
   });
   expect(parsed.hours.length).toBe(24);
+  // The sun rises at 07:24 and sets at 17:00 on 2026-12-31.
+  expect(parsed.hours.map((hour) => hour.isDay).indexOf(true)).toBe(13);
+  expect(parsed.hours[13]?.time).toBe("2026-12-31T08:00");
+  expect(parsed.hours[22]).toMatchObject({
+    time: "2026-12-31T17:00",
+    isDay: false,
+  });
   expect(parsed.days.length).toBe(7);
   expect(parsed.days[0]).toMatchObject({ date: "2026-12-30", code: 65 });
 });

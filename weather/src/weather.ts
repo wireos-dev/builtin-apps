@@ -41,6 +41,8 @@ export interface Hour {
   readonly code: number;
   /** Percent, or null where the model gives none. */
   readonly precipitationProbability: number | null;
+  /** Whether the sun is up in that hour, which picks its glyph. */
+  readonly isDay: boolean;
 }
 
 export interface Day {
@@ -129,7 +131,12 @@ const CURRENT = [
   "weather_code",
   "is_day",
 ];
-const HOURLY = ["temperature_2m", "weather_code", "precipitation_probability"];
+const HOURLY = [
+  "temperature_2m",
+  "weather_code",
+  "precipitation_probability",
+  "is_day",
+];
 const DAILY = [
   "weather_code",
   "temperature_2m_max",
@@ -228,6 +235,7 @@ export function parseForecast(json: unknown, now: number): Forecast {
     "precipitation_probability",
     hourTimes.length,
   );
+  const hourIsDay = arrayOf(hourly, "is_day", hourTimes.length);
   const dates = arrayOf(daily, "time", 1);
   const n = dates.length;
   const dayCodes = arrayOf(daily, "weather_code", n);
@@ -254,6 +262,7 @@ export function parseForecast(json: unknown, now: number): Forecast {
       temperature: numberOf(hourTemperatures[index], "temperature"),
       code: numberOf(hourCodes[index], "weather code"),
       precipitationProbability: probabilityOf(hourRain[index]),
+      isDay: hourIsDay[index] === 1,
     })),
     days: dates.map((date, index) => ({
       date: textOf(date, "date"),

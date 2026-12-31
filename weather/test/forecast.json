@@ -30,7 +30,8 @@
     "time": "iso8601",
     "temperature_2m": "°C",
     "weather_code": "wmo code",
-    "precipitation_probability": "%"
+    "precipitation_probability": "%",
+    "is_day": ""
   },
   "hourly": {
     "time": [
@@ -70,6 +71,9 @@
     "precipitation_probability": [
       7, 9, 11, 14, 27, 43, 53, 63, 79, 76, 79, 76, 69, 51, 40, 29, 25, 22, 15,
       13, 9, 4, 19, 21
+    ],
+    "is_day": [
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0
     ]
   },
   "daily_units": {
