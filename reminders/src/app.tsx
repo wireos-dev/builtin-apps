@@ -13,7 +13,6 @@ import {
   type View,
   type ViewportSize,
   hex,
-  rgba,
   unreachable,
 } from "viewwire";
 import { views } from "viewwire/jsx";
@@ -26,6 +25,7 @@ import {
   civilAt,
   daysBetween,
   formatDate,
+  MINUTES_PER_DAY,
   instantOf,
   parseDate,
 } from "../../shared/src/dates.ts";
@@ -35,7 +35,16 @@ import {
   formatTime,
   regionOf,
 } from "../../shared/src/region.ts";
-import { QuestionSheet } from "../../shared/src/question.tsx";
+import {
+  QuestionSheet,
+  SHEET_BUTTON_GAP,
+  SHEET_GAP,
+  SHEET_PADDING,
+  SHEET_RADIUS,
+  SHEET_SCRIM,
+  SHEET_TITLE_FONT,
+  sheetWidth,
+} from "../../shared/src/question.tsx";
 import { STEP, Stepper } from "../../shared/src/stepper.tsx";
 import { Tap } from "../../shared/src/tap.ts";
 import { dueText } from "./due.ts";
@@ -84,11 +93,64 @@ const TITLE_FONT: Font = { size: 28, weight: 700 };
 const ROW_FONT: Font = { size: 16 };
 const SMALL_FONT: Font = { size: 12 };
 
+// The measures here are in logical pixels, picked near those of iOS's
+// Reminders; nothing was measured for them unless a comment says so.
+
+/** The space around the screen's contents, and between them. */
+const PADDING = 16;
+const GAP = 10;
+/** The space between the title and the button beside it, and between a
+ * switch's words and the switch. */
+const TITLE_GAP = 8;
+/** The corners of a text field. */
+const FIELD_RADIUS = 8;
+/** The hairline between two reminders. */
+const SEPARATOR_HEIGHT = 1;
+/** An alert: the space around its text, its corners, and the space
+ * between its two lines. */
+const ALERT_PADDING = 12;
+const ALERT_RADIUS = 10;
+const LINE_GAP = 2;
+const ALERT_TITLE_FONT: Font = { size: 16, weight: 600 };
+/** A reminder's row: the space around it, and between the circle and
+ * the text. */
+const ROW_PADDING = 10;
+const ROW_GAP = 12;
+/** The circle that completes a reminder, as iOS's Reminders draws it: a
+ * ring two pixels thick, around a white disc, or filled with a check. */
+const CIRCLE = 24;
+const CIRCLE_RING = 2;
+const CHECK_FONT: Font = { size: 14, weight: 700 };
+/** The sheet is wider than a question, for the steppers of the day and
+ * the time side by side with their words. */
+const SHEET_WIDTH = 400;
+/** The text of the sheet's title field, 17, the body text of iOS's Human
+ * Interface Guidelines; and of its notes and switches. */
+const SHEET_FIELD_FONT: Font = { size: 17 };
+const SHEET_SMALL_FONT: Font = { size: 15 };
+/** How many lines the notes' field shows. */
+const NOTES_LINES = 3;
+/** The width of the day's value in its stepper, "Wed, Dec 31, 2026", and
+ * of the time's, "12:45 PM". */
+const DAY_WIDTH = 150;
+const TIME_WIDTH = 90;
+/** How far the time's stepper moves: a quarter of an hour, as the
+ * Calendar's selection does. */
+const TIME_STEP = 15;
+/** The hour a day starts at when it is turned on, and that a reminder
+ * with only a day gets for its time: nine in the morning, as iOS's
+ * Reminders gives. */
+const DEFAULT_HOUR = 9;
+/** The most alerts shown at once; older ones go first. Picked so that
+ * alerts do not push the list off the screen. */
+const MAX_ALERTS = 3;
+
 const FILL = { width: "fill", height: "fill" } as const;
 const FILL_WIDTH = { width: "fill", height: "fit" } as const;
 const EPOCH: CivilDate = { year: 1970, month: 1, day: 1 };
 /** How long an alert stays, in milliseconds, and how often alarms are
- * looked for. */
+ * looked for: picked, long enough to be read, and often enough that an
+ * alarm is not seen late. */
 export const ALERT_MS = 10_000;
 const TICK_MS = 1_000;
 
@@ -113,12 +175,14 @@ interface Alert {
 }
 
 function minutesOf(date: CivilDate, time: CivilTime): number {
-  return daysBetween(EPOCH, date) * 1440 + time.hour * 60 + time.minute;
+  return (
+    daysBetween(EPOCH, date) * MINUTES_PER_DAY + time.hour * 60 + time.minute
+  );
 }
 
 function civilOf(minutes: number): { date: CivilDate; time: CivilTime } {
-  const days = Math.floor(minutes / 1440);
-  const left = minutes - days * 1440;
+  const days = Math.floor(minutes / MINUTES_PER_DAY);
+  const left = minutes - days * MINUTES_PER_DAY;
   return {
     date: addDays(EPOCH, days),
     time: { hour: Math.floor(left / 60), minute: left % 60 },
@@ -145,6 +209,8 @@ export class RemindersApp implements App<Msg> {
   private alerts: Alert[] = [];
   /** Until when alarms have been looked for. */
   private checked: number;
+  /** The width of the viewport; until the display says it, that of a
+   * small tablet held sideways, picked. */
   private width = 800;
   readonly newField = FieldId.create();
 
@@ -197,7 +263,7 @@ export class RemindersApp implements App<Msg> {
     this.alerts = [
       ...this.alerts.filter((alert) => alert.until > now),
       ...due.map(({ id, title }) => ({ id, title, until: now + ALERT_MS })),
-    ].slice(-3);
+    ].slice(-MAX_ALERTS);
   }
 
   update(message: Msg, commands: Commands<Msg>): void {
@@ -299,7 +365,10 @@ export class RemindersApp implements App<Msg> {
     };
     if (due === null) {
       // Turning on a day starts at tomorrow, nine.
-      const minutes = minutesOf(addDays(now.date, 1), { hour: 9, minute: 0 });
+      const minutes = minutesOf(addDays(now.date, 1), {
+        hour: DEFAULT_HOUR,
+        minute: 0,
+      });
       return { ...base, hasDate: false, hasTime: false, minutes };
     }
     if (due.kind === "date") {
@@ -308,7 +377,7 @@ export class RemindersApp implements App<Msg> {
         ...base,
         hasDate: true,
         hasTime: false,
-        minutes: minutesOf(date, { hour: 9, minute: 0 }),
+        minutes: minutesOf(date, { hour: DEFAULT_HOUR, minute: 0 }),
       };
     }
     const at = civilAt(due.at, this.zone);
@@ -366,8 +435,8 @@ export class RemindersApp implements App<Msg> {
     const list = this.reminders.list(this.showCompleted, this.zone);
     return (
       <Stack sizing={FILL} style={{ backgroundColor: WHITE }}>
-        <Column sizing={FILL} gap={10} padding={Insets.all(16)}>
-          <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
+        <Column sizing={FILL} gap={GAP} padding={Insets.all(PADDING)}>
+          <Row gap={TITLE_GAP} vertical="center" sizing={FILL_WIDTH}>
             <Label font={TITLE_FONT} color={ORANGE} sizing={FILL_WIDTH}>
               Reminders
             </Label>
@@ -388,7 +457,7 @@ export class RemindersApp implements App<Msg> {
             onChange={(text) => ({ kind: "newTitle", text })}
             onSubmit={() => ({ kind: "add" })}
             sizing={FILL_WIDTH}
-            style={{ backgroundColor: FIELD, cornerRadius: 8 }}
+            style={{ backgroundColor: FIELD, cornerRadius: FIELD_RADIUS }}
           />
           {list.length === 0 ? (
             <Label font={ROW_FONT} color={SECONDARY}>
@@ -398,7 +467,7 @@ export class RemindersApp implements App<Msg> {
             <Scroll sizing={FILL}>
               <Column
                 sizing={FILL_WIDTH}
-                gap={1}
+                gap={SEPARATOR_HEIGHT}
                 style={{ backgroundColor: SEPARATOR }}
               >
                 {list.map((reminder) => this.row(reminder))}
@@ -410,7 +479,7 @@ export class RemindersApp implements App<Msg> {
         {this.questions.current !== undefined && (
           <QuestionSheet
             question={this.questions.current}
-            width={Math.min(360, this.width - 24)}
+            width={sheetWidth(this.width)}
             onAnswer={(yes): Msg => ({ kind: "answer", yes })}
             ignore={{ kind: "ignore" }}
           />
@@ -425,17 +494,17 @@ export class RemindersApp implements App<Msg> {
         widget={
           new Tap<Msg>(
             { kind: "dismiss", id: alert.id },
-            { padding: Insets.all(12) },
+            { padding: Insets.all(ALERT_PADDING) },
           )
         }
         sizing={FILL_WIDTH}
-        style={{ backgroundColor: ORANGE, cornerRadius: 10 }}
+        style={{ backgroundColor: ORANGE, cornerRadius: ALERT_RADIUS }}
       >
-        <Column gap={2} horizontal="start">
+        <Column gap={LINE_GAP} horizontal="start">
           <Label font={SMALL_FONT} color={WHITE}>
             Reminder
           </Label>
-          <Label font={{ size: 16, weight: 600 }} color={WHITE}>
+          <Label font={ALERT_TITLE_FONT} color={WHITE}>
             {alert.title}
           </Label>
         </Column>
@@ -449,9 +518,9 @@ export class RemindersApp implements App<Msg> {
     return (
       <Row
         sizing={FILL_WIDTH}
-        gap={12}
+        gap={ROW_GAP}
         vertical="center"
-        padding={Insets.all(10)}
+        padding={Insets.all(ROW_PADDING)}
         style={{ backgroundColor: WHITE }}
       >
         <Widget
@@ -461,22 +530,25 @@ export class RemindersApp implements App<Msg> {
               { horizontal: "center", vertical: "center" },
             )
           }
-          sizing={{ width: 24, height: 24 }}
+          sizing={{ width: CIRCLE, height: CIRCLE }}
           style={{
             backgroundColor: done ? ORANGE : SECONDARY,
-            cornerRadius: 12,
+            cornerRadius: CIRCLE / 2,
           }}
         >
           {done ? (
-            <Label font={{ size: 14, weight: 700 }} color={WHITE}>
+            <Label font={CHECK_FONT} color={WHITE}>
               ✓
             </Label>
           ) : (
             <Stack
-              sizing={{ width: 20, height: 20 }}
+              sizing={{
+                width: CIRCLE - 2 * CIRCLE_RING,
+                height: CIRCLE - 2 * CIRCLE_RING,
+              }}
               style={{
                 backgroundColor: WHITE,
-                cornerRadius: 10,
+                cornerRadius: CIRCLE / 2 - CIRCLE_RING,
                 pointerTransparent: true,
               }}
             />
@@ -486,7 +558,7 @@ export class RemindersApp implements App<Msg> {
           widget={new Tap<Msg>({ kind: "edit", id: reminder.id })}
           sizing={FILL_WIDTH}
         >
-          <Column gap={2} horizontal="start" sizing={FILL_WIDTH}>
+          <Column gap={LINE_GAP} horizontal="start" sizing={FILL_WIDTH}>
             <Label font={ROW_FONT} color={done ? SECONDARY : TEXT}>
               {reminder.title === "" ? " " : reminder.title}
             </Label>
@@ -511,8 +583,8 @@ export class RemindersApp implements App<Msg> {
   ): View<Msg> {
     return (
       <Widget widget={new Tap<Msg>(message(!on))} sizing={FILL_WIDTH}>
-        <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
-          <Label font={{ size: 15 }} color={TEXT} sizing={FILL_WIDTH}>
+        <Row gap={TITLE_GAP} vertical="center" sizing={FILL_WIDTH}>
+          <Label font={SHEET_SMALL_FONT} color={TEXT} sizing={FILL_WIDTH}>
             {text}
           </Label>
           <Toggle on={on} colors={TOGGLE} onChange={message} />
@@ -522,7 +594,7 @@ export class RemindersApp implements App<Msg> {
   }
 
   private sheet(draft: Draft): View<Msg> {
-    const width = Math.min(400, this.width - 24);
+    const width = sheetWidth(this.width, SHEET_WIDTH);
     const { date, time } = civilOf(draft.minutes);
     return (
       <Widget
@@ -533,20 +605,25 @@ export class RemindersApp implements App<Msg> {
           )
         }
         sizing={FILL}
-        style={{ backgroundColor: rgba(0, 0, 0, 0.3) }}
+        style={{ backgroundColor: SHEET_SCRIM }}
       >
         <Widget
-          widget={new Tap<Msg>({ kind: "ignore" }, { padding: Insets.all(16) })}
+          widget={
+            new Tap<Msg>(
+              { kind: "ignore" },
+              { padding: Insets.all(SHEET_PADDING) },
+            )
+          }
           sizing={{ width, height: "fit" }}
-          style={{ backgroundColor: WHITE, cornerRadius: 14 }}
+          style={{ backgroundColor: WHITE, cornerRadius: SHEET_RADIUS }}
         >
-          <Column gap={14} sizing={FILL_WIDTH}>
-            <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
+          <Column gap={SHEET_GAP} sizing={FILL_WIDTH}>
+            <Row gap={SHEET_BUTTON_GAP} vertical="center" sizing={FILL_WIDTH}>
               <Button colors={STEP} onTap={{ kind: "cancel" }}>
                 Cancel
               </Button>
               <Label
-                font={{ size: 17, weight: 600 }}
+                font={SHEET_TITLE_FONT}
                 color={TEXT}
                 alignment={HorizontalAlignment.CENTER}
                 sizing={FILL_WIDTH}
@@ -560,23 +637,23 @@ export class RemindersApp implements App<Msg> {
             <TextField
               text={draft.title}
               placeholder="Title"
-              font={{ size: 17 }}
+              font={SHEET_FIELD_FONT}
               color={TEXT}
               onChange={(text) => ({ kind: "title", text })}
               onSubmit={() => ({ kind: "save" })}
               sizing={FILL_WIDTH}
-              style={{ backgroundColor: FIELD, cornerRadius: 8 }}
+              style={{ backgroundColor: FIELD, cornerRadius: FIELD_RADIUS }}
             />
             <TextField
               kind="multiLine"
-              lines={3}
+              lines={NOTES_LINES}
               text={draft.notes}
               placeholder="Notes"
-              font={{ size: 15 }}
+              font={SHEET_SMALL_FONT}
               color={TEXT}
               onChange={(text) => ({ kind: "notes", text })}
               sizing={FILL_WIDTH}
-              style={{ backgroundColor: FIELD, cornerRadius: 8 }}
+              style={{ backgroundColor: FIELD, cornerRadius: FIELD_RADIUS }}
             />
             {this.switchRow("Date", draft.hasDate, (on) => ({
               kind: "hasDate",
@@ -590,9 +667,9 @@ export class RemindersApp implements App<Msg> {
                   day: "numeric",
                   year: "numeric",
                 })}
-                width={150}
-                onPrevious={{ kind: "shift", minutes: -1440 }}
-                onNext={{ kind: "shift", minutes: 1440 }}
+                width={DAY_WIDTH}
+                onPrevious={{ kind: "shift", minutes: -MINUTES_PER_DAY }}
+                onNext={{ kind: "shift", minutes: MINUTES_PER_DAY }}
               />
             )}
             {this.switchRow("Time", draft.hasTime, (on) => ({
@@ -602,9 +679,9 @@ export class RemindersApp implements App<Msg> {
             {draft.hasTime && (
               <Stepper
                 text={formatTime(time, this.region)}
-                width={90}
-                onPrevious={{ kind: "shift", minutes: -15 }}
-                onNext={{ kind: "shift", minutes: 15 }}
+                width={TIME_WIDTH}
+                onPrevious={{ kind: "shift", minutes: -TIME_STEP }}
+                onNext={{ kind: "shift", minutes: TIME_STEP }}
               />
             )}
             {draft.hasTime &&

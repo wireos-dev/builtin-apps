@@ -15,7 +15,6 @@ import {
   type View,
   type ViewportSize,
   hex,
-  rgba,
   unreachable,
 } from "viewwire";
 import { views } from "viewwire/jsx";
@@ -23,7 +22,16 @@ import { type MenuArea, type MenuEntry, Settings } from "wireos";
 import { Questions } from "../../shared/src/confirm.ts";
 import { civilAt, dateAt, sameDate } from "../../shared/src/dates.ts";
 import { Presses } from "../../shared/src/presses.ts";
-import { QuestionSheet } from "../../shared/src/question.tsx";
+import {
+  QuestionSheet,
+  SHEET_BUTTON_GAP,
+  SHEET_GAP,
+  SHEET_PADDING,
+  SHEET_RADIUS,
+  SHEET_SCRIM,
+  SHEET_TITLE_FONT,
+  sheetWidth,
+} from "../../shared/src/question.tsx";
 import { STEP } from "../../shared/src/stepper.tsx";
 import {
   type Region,
@@ -95,10 +103,43 @@ const SMALL_FONT: Font = { size: 12 };
 
 const FILL = { width: "fill", height: "fill" } as const;
 const FILL_WIDTH = { width: "fill", height: "fit" } as const;
+// The measures here are in logical pixels, picked near those of iOS's and
+// macOS's Notes; nothing was measured for them unless a comment says so.
+
 const FOLDERS_WIDTH = 220;
 const LIST_WIDTH = 260;
-/** Narrower than this, one pane is shown at a time. */
+/** Narrower than this, one pane is shown at a time: the two lists and an
+ * editor of 240 at the least. */
 export const NARROW = 720;
+/** The space around each pane's contents, and between them. */
+const PANE_PADDING = 12;
+const PANE_GAP = 8;
+/** The space between two rows of a list, and between buttons side by
+ * side, and between the tools of the toolbar. */
+const ROW_GAP = 2;
+const BUTTON_GAP = 6;
+const TOOL_GAP = 4;
+/** A folder's row: how far its disclosure arrow is from the edge, and
+ * how much further each level in is; the arrow's column; the row's
+ * height and corners; and the space around the folder's name. */
+const FOLDER_INSET = 4;
+const FOLDER_INDENT = 16;
+const DISCLOSURE_WIDTH = 18;
+const FOLDER_ROW_HEIGHT = 30;
+const ROW_RADIUS = 6;
+const FOLDER_NAME_PADDING = { left: 2, top: 6, right: 8, bottom: 6 };
+/** A note's row: the space around its text and its corners, and the
+ * space between the date and the preview in the line under its title. */
+const NOTE_PADDING = 8;
+const NOTE_RADIUS = 8;
+const NOTE_LINE_GAP = 8;
+/** The corners of a text field. */
+const FIELD_RADIUS = 8;
+/** The space between the editor's edges and its text. */
+const EDITOR_PADDING = 4;
+/** The text of the sheet's field: 17, the body text of iOS's Human
+ * Interface Guidelines. */
+const SHEET_FIELD_FONT: Font = { size: 17 };
 /** How tall a row of the toolbar is: as tall as a button, picked so
  * that the two rows line up whatever each holds. */
 const TOOLBAR_HEIGHT = 30;
@@ -168,6 +209,9 @@ export class NotesApp implements App<Msg> {
   readonly settings: Settings<NotesSettings>;
   readonly questions: Questions;
   private region: Region = regionOf();
+  /** The width of the viewport; until the display says it, that of a
+   * small tablet held sideways, picked so that the first frame has the
+   * panes side by side. */
   private width = 800;
   private folderId: string;
   private noteId: string | undefined;
@@ -443,7 +487,7 @@ export class NotesApp implements App<Msg> {
           {this.questions.current !== undefined && (
             <QuestionSheet
               question={this.questions.current}
-              width={Math.min(360, this.width - 24)}
+              width={sheetWidth(this.width)}
               onAnswer={(yes): Msg => ({ kind: "answer", yes })}
               ignore={{ kind: "ignore" }}
             />
@@ -476,15 +520,15 @@ export class NotesApp implements App<Msg> {
     return (
       <Column
         sizing={{ width: narrow ? "fill" : FOLDERS_WIDTH, height: "fill" }}
-        gap={8}
-        padding={Insets.all(12)}
+        gap={PANE_GAP}
+        padding={Insets.all(PANE_PADDING)}
         style={{ backgroundColor: SIDEBAR }}
       >
         <Label font={HEADING_FONT} color={TEXT}>
           Folders
         </Label>
         <Scroll sizing={FILL}>
-          <Column sizing={FILL_WIDTH} gap={2}>
+          <Column sizing={FILL_WIDTH} gap={ROW_GAP}>
             {rows}
           </Column>
         </Scroll>
@@ -492,7 +536,7 @@ export class NotesApp implements App<Msg> {
           New Folder
         </Button>
         {selected && (
-          <Row gap={6} sizing={FILL_WIDTH}>
+          <Row gap={BUTTON_GAP} sizing={FILL_WIDTH}>
             <Button
               colors={TOOL}
               onTap={{ kind: "folderSheet", mode: "rename" }}
@@ -522,10 +566,15 @@ export class NotesApp implements App<Msg> {
       <Row
         sizing={FILL_WIDTH}
         vertical="center"
-        padding={{ left: 4 + level * 16, top: 0, right: 0, bottom: 0 }}
+        padding={{
+          left: FOLDER_INSET + level * FOLDER_INDENT,
+          top: 0,
+          right: 0,
+          bottom: 0,
+        }}
         style={{
           backgroundColor: selected ? SELECTED : SIDEBAR,
-          cornerRadius: 6,
+          cornerRadius: ROW_RADIUS,
         }}
       >
         <Widget
@@ -535,7 +584,7 @@ export class NotesApp implements App<Msg> {
               { horizontal: "center", vertical: "center" },
             )
           }
-          sizing={{ width: 18, height: 30 }}
+          sizing={{ width: DISCLOSURE_WIDTH, height: FOLDER_ROW_HEIGHT }}
         >
           <Label font={SMALL_FONT} color={SECONDARY}>
             {children ? arrow : ""}
@@ -545,12 +594,12 @@ export class NotesApp implements App<Msg> {
           widget={
             new Tap<Msg>(
               { kind: "selectFolder", id: folder.id },
-              { padding: { left: 2, top: 6, right: 8, bottom: 6 } },
+              { padding: FOLDER_NAME_PADDING },
             )
           }
           sizing={FILL_WIDTH}
         >
-          <Row sizing={FILL_WIDTH} gap={6}>
+          <Row sizing={FILL_WIDTH} gap={BUTTON_GAP}>
             <Label font={ROW_FONT} color={TEXT} sizing={FILL_WIDTH}>
               {folder.name}
             </Label>
@@ -572,11 +621,11 @@ export class NotesApp implements App<Msg> {
     return (
       <Column
         sizing={{ width: narrow ? "fill" : LIST_WIDTH, height: "fill" }}
-        gap={8}
-        padding={Insets.all(12)}
+        gap={PANE_GAP}
+        padding={Insets.all(PANE_PADDING)}
         style={{ backgroundColor: WHITE }}
       >
-        <Row gap={6} vertical="center" sizing={FILL_WIDTH}>
+        <Row gap={BUTTON_GAP} vertical="center" sizing={FILL_WIDTH}>
           {narrow && (
             <Button colors={ACTION} onTap={{ kind: "back" }}>
               ‹ Folders
@@ -597,7 +646,7 @@ export class NotesApp implements App<Msg> {
           color={TEXT}
           onChange={(text) => ({ kind: "search", text })}
           sizing={FILL_WIDTH}
-          style={{ backgroundColor: FIELD, cornerRadius: 8 }}
+          style={{ backgroundColor: FIELD, cornerRadius: FIELD_RADIUS }}
         />
         {list.length === 0 ? (
           <Label font={ROW_FONT} color={SECONDARY}>
@@ -605,7 +654,7 @@ export class NotesApp implements App<Msg> {
           </Label>
         ) : (
           <Scroll sizing={FILL}>
-            <Column sizing={FILL_WIDTH} gap={2}>
+            <Column sizing={FILL_WIDTH} gap={ROW_GAP}>
               {list.map((note) => this.noteRow(note))}
             </Column>
           </Scroll>
@@ -630,21 +679,21 @@ export class NotesApp implements App<Msg> {
         widget={
           new Tap<Msg>(
             { kind: "selectNote", id: note.id },
-            { padding: Insets.all(8) },
+            { padding: Insets.all(NOTE_PADDING) },
           )
         }
         sizing={FILL_WIDTH}
         style={{
           backgroundColor: selected ? SELECTED : WHITE,
-          cornerRadius: 8,
+          cornerRadius: NOTE_RADIUS,
           clipsChildren: true,
         }}
       >
-        <Column gap={2} sizing={FILL_WIDTH} horizontal="start">
+        <Column gap={ROW_GAP} sizing={FILL_WIDTH} horizontal="start">
           <Label font={{ ...ROW_FONT, weight: 600 }} color={TEXT}>
             {note.title === "" ? "New Note" : note.title}
           </Label>
-          <Row gap={8}>
+          <Row gap={NOTE_LINE_GAP}>
             <Label font={SMALL_FONT} color={TEXT}>
               {when}
             </Label>
@@ -682,11 +731,11 @@ export class NotesApp implements App<Msg> {
     return (
       <Column
         sizing={FILL}
-        gap={8}
-        padding={Insets.all(12)}
+        gap={PANE_GAP}
+        padding={Insets.all(PANE_PADDING)}
         style={{ backgroundColor: WHITE }}
       >
-        <Row gap={6} vertical="center" sizing={row}>
+        <Row gap={BUTTON_GAP} vertical="center" sizing={row}>
           {narrow && (
             <Button colors={ACTION} onTap={{ kind: "back" }}>
               ‹ Notes
@@ -696,17 +745,17 @@ export class NotesApp implements App<Msg> {
             widget={new Presses<Msg>({ kind: "pressed", toolbar: true })}
             sizing={FILL}
           >
-            <Row gap={4} vertical="center" sizing={FILL}>
+            <Row gap={TOOL_GAP} vertical="center" sizing={FILL}>
               {shown && [...FORMAT, ...EDIT].map(tool)}
             </Row>
           </Widget>
         </Row>
-        <Row gap={4} vertical="center" sizing={row}>
+        <Row gap={TOOL_GAP} vertical="center" sizing={row}>
           <Widget
             widget={new Presses<Msg>({ kind: "pressed", toolbar: true })}
             sizing={FILL}
           >
-            <Row gap={4} vertical="center" sizing={FILL}>
+            <Row gap={TOOL_GAP} vertical="center" sizing={FILL}>
               {shown && [...STYLE, ...LISTS].map(tool)}
             </Row>
           </Widget>
@@ -727,7 +776,7 @@ export class NotesApp implements App<Msg> {
             text={note.markdown}
             font={this.bodyFont()}
             color={TEXT}
-            padding={{ x: 4, y: 4 }}
+            padding={{ x: EDITOR_PADDING, y: EDITOR_PADDING }}
             onChange={(text) => ({ kind: "edited", text })}
             onFocus={(on) => ({ kind: "editing", on })}
             sizing={FILL}
@@ -738,7 +787,7 @@ export class NotesApp implements App<Msg> {
   }
 
   private folderSheet(sheet: FolderSheet): View<Msg> {
-    const width = Math.min(360, this.width - 24);
+    const width = sheetWidth(this.width);
     const folder = this.notes.folders().find((one) => one.id === this.folderId);
     const title =
       sheet.mode === "new"
@@ -755,16 +804,21 @@ export class NotesApp implements App<Msg> {
           )
         }
         sizing={FILL}
-        style={{ backgroundColor: rgba(0, 0, 0, 0.3) }}
+        style={{ backgroundColor: SHEET_SCRIM }}
       >
         <Widget
-          widget={new Tap<Msg>({ kind: "ignore" }, { padding: Insets.all(16) })}
+          widget={
+            new Tap<Msg>(
+              { kind: "ignore" },
+              { padding: Insets.all(SHEET_PADDING) },
+            )
+          }
           sizing={{ width, height: "fit" }}
-          style={{ backgroundColor: WHITE, cornerRadius: 14 }}
+          style={{ backgroundColor: WHITE, cornerRadius: SHEET_RADIUS }}
         >
-          <Column gap={14} sizing={FILL_WIDTH}>
+          <Column gap={SHEET_GAP} sizing={FILL_WIDTH}>
             <Label
-              font={{ size: 17, weight: 600 }}
+              font={SHEET_TITLE_FONT}
               color={TEXT}
               alignment={HorizontalAlignment.CENTER}
               sizing={FILL_WIDTH}
@@ -780,12 +834,12 @@ export class NotesApp implements App<Msg> {
                 id={this.folderField}
                 text={sheet.name}
                 placeholder="Name"
-                font={{ size: 17 }}
+                font={SHEET_FIELD_FONT}
                 color={TEXT}
                 onChange={(text) => ({ kind: "folderName", text })}
                 onSubmit={() => ({ kind: "saveFolder" })}
                 sizing={FILL_WIDTH}
-                style={{ backgroundColor: FIELD, cornerRadius: 8 }}
+                style={{ backgroundColor: FIELD, cornerRadius: FIELD_RADIUS }}
               />
             )}
             {sheet.mode === "new" && folder !== undefined && (
@@ -793,7 +847,11 @@ export class NotesApp implements App<Msg> {
                 widget={new Tap<Msg>({ kind: "inside", on: !sheet.inside })}
                 sizing={FILL_WIDTH}
               >
-                <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
+                <Row
+                  gap={SHEET_BUTTON_GAP}
+                  vertical="center"
+                  sizing={FILL_WIDTH}
+                >
                   <Label font={ROW_FONT} color={TEXT} sizing={FILL_WIDTH}>
                     {`Inside “${folder.name}”`}
                   </Label>
@@ -810,7 +868,7 @@ export class NotesApp implements App<Msg> {
                 {sheet.error}
               </Label>
             )}
-            <Row gap={8} horizontal="end" sizing={FILL_WIDTH}>
+            <Row gap={SHEET_BUTTON_GAP} horizontal="end" sizing={FILL_WIDTH}>
               <Button colors={TOOL} onTap={{ kind: "cancel" }}>
                 Cancel
               </Button>
