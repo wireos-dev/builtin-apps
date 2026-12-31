@@ -1,12 +1,17 @@
 import { expect, test } from "bun:test";
-import { GLOSS_LENS_STRENGTH } from "viewwire";
+import { GLOSS_LENS_STRENGTH, SHINE_PERIOD_MS, SHINE_SWEEP_MS } from "viewwire";
 import { Capabilities_HourCycle } from "viewwire/protocol";
 import { BENCH_CAPABILITIES, Bench } from "viewwire/testing";
 import { PROTOCOL_VERSION } from "wireos/mcp";
 import { Questions } from "../../shared/src/confirm.ts";
 import { instantOf } from "../../shared/src/dates.ts";
 import { formatTime } from "../../shared/src/region.ts";
-import { CalendarApp, HOUR_HEIGHT, layOut } from "../src/calendar.tsx";
+import {
+  CREATE_SHINE_DELAY_MS,
+  CalendarApp,
+  HOUR_HEIGHT,
+  layOut,
+} from "../src/calendar.tsx";
 import { Calendar } from "../src/events.ts";
 import { SqliteEventStore } from "../src/store.ts";
 import { calendarTools } from "../src/tools.ts";
@@ -67,6 +72,24 @@ test("the button that makes an event is the one under glass", () => {
   expect(y).toBeGreaterThanOrEqual(top ?? NaN);
   expect(x + width).toBeLessThanOrEqual((left ?? NaN) + (right ?? NaN));
   expect(y + height).toBeLessThanOrEqual((top ?? NaN) + (bottom ?? NaN));
+});
+
+test("the band of light crosses the button under glass after its delay", () => {
+  const { bench } = open();
+  /** Where the glass's band is across the button at `time`. */
+  const band = (time: number): number => {
+    bench.now = time;
+    const [shine] = bench
+      .draw()
+      .filter((one) => one.blend === "add" && one.stops === 5);
+    return shine?.shape?.start?.[0] ?? NaN;
+  };
+  const start = SHINE_PERIOD_MS * Math.ceil(bench.now / SHINE_PERIOD_MS);
+  // Out of sight before its delay, and on the button halfway through.
+  expect(band(start + CREATE_SHINE_DELAY_MS - 1)).toBeGreaterThan(1);
+  const middle = band(start + CREATE_SHINE_DELAY_MS + SHINE_SWEEP_MS / 2);
+  expect(middle).toBeGreaterThan(-0.5);
+  expect(middle).toBeLessThan(1);
 });
 
 test("a new event is made in the sheet and shown on its day", () => {

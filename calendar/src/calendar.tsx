@@ -140,6 +140,12 @@ const SELECTED = {
 const DANGER = { ...STEP, text: RED };
 /** The button that makes an event, the one on the screen under glass. */
 const CREATE = SELECTED;
+/** How long after every band of light's moment the band of the button's
+ * glass crosses it: with the rainbow through WireOS's prompt field under
+ * the app, its FIELD_SHINE_DELAY_MS, after the bands that cross the
+ * home screen's icons, so that every glint on the screen comes at one
+ * moment. Picked for that. */
+export const CREATE_SHINE_DELAY_MS = 800;
 const TOGGLE = { off: hex(0xe5e5ea), on: hex(0x34c759), knob: WHITE };
 
 const TITLE_FONT: Font = { size: 22, weight: 700 };
@@ -736,7 +742,12 @@ export class CalendarApp implements App<Msg> {
       </Button>
     );
     const create = (
-      <Button colors={CREATE} gloss onTap={{ kind: "newEvent" }}>
+      <Button
+        colors={CREATE}
+        gloss
+        shineDelayMs={CREATE_SHINE_DELAY_MS}
+        onTap={{ kind: "newEvent" }}
+      >
         +
       </Button>
     );
