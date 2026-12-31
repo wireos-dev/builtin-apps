@@ -1,5 +1,14 @@
 import { expect, test } from "bun:test";
-import { type App, Column, Insets, Label, type View, element } from "viewwire";
+import {
+  type App,
+  type Color,
+  Column,
+  Insets,
+  Label,
+  type View,
+  element,
+  hex,
+} from "viewwire";
 import { Bench } from "viewwire/testing";
 import { Tap } from "../src/tap.ts";
 
@@ -64,4 +73,52 @@ test("a tap box lays its children out again when its padding changes", () => {
   const [movedX, movedY] = bench.rectOf("inside");
   expect(movedX - x).toBeCloseTo(40);
   expect(movedY - y).toBeCloseTo(40);
+});
+
+const WHITE = hex(0xffffff);
+const GRAY = hex(0x808080);
+const BLACK = hex(0x000000);
+
+/** A box with a white background that grays while held, or blackens
+ * once tapped. */
+class Pressable implements App<"tap"> {
+  pressed: Color = GRAY;
+
+  update(): void {
+    this.pressed = BLACK;
+  }
+
+  view(): View<"tap"> {
+    const box = element<"tap">(
+      new Tap<"tap">("tap", { pressed: this.pressed }),
+      {
+        sizing: { width: 200, height: 100 },
+        style: { backgroundColor: WHITE },
+      },
+    );
+    return element<"tap">(
+      new Column({ horizontal: "start", vertical: "start" }),
+      { children: [box] },
+    );
+  }
+}
+
+/** The color of the box's fill at the bench's time, long after the
+ * look's short fade. */
+function boxFill(bench: Bench): readonly number[] | undefined {
+  bench.now += 1000;
+  return bench.draw().find((one) => one.kind === "fill")?.color;
+}
+
+test("a tap box shows its pressed background while held", () => {
+  const bench = new Bench(new Pressable());
+  expect(boxFill(bench)).toEqual([1, 1, 1, 1]);
+  bench.pointer("down", 50, 50);
+  const [gray] = boxFill(bench) ?? [];
+  expect(gray).toBeCloseTo(0x80 / 255, 6);
+  bench.pointer("up", 50, 50);
+  expect(boxFill(bench)).toEqual([1, 1, 1, 1]);
+  // A new pressed background is the one shown.
+  bench.pointer("down", 50, 50);
+  expect(boxFill(bench)).toEqual([0, 0, 0, 1]);
 });
