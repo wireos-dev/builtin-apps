@@ -47,14 +47,23 @@ export function formatDate(date: CivilDate): DateString {
   return `${pad(date.year, 4)}-${pad(date.month, 2)}-${pad(date.day, 2)}`;
 }
 
+/** The milliseconds since the epoch of `day` of `monthIndex`, from 0,
+ * of `year`, which may be past the month's end. Unlike `Date.UTC`, which
+ * reads the years 0 to 99 as 1900 to 1999, every year is itself. */
+function utcDay(year: number, monthIndex: number, day: number): number {
+  const date = new Date(0);
+  date.setUTCFullYear(year, monthIndex, day);
+  return date.getTime();
+}
+
 /** How many days `month` of `year` has. */
 export function daysInMonth(year: number, month: number): number {
-  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return new Date(utcDay(year, month, 0)).getUTCDate();
 }
 
 /** The days since 1970-01-01 of `date`. */
 function epochDay(date: CivilDate): number {
-  return Date.UTC(date.year, date.month - 1, date.day) / DAY_MS;
+  return utcDay(date.year, date.month - 1, date.day) / DAY_MS;
 }
 
 function fromEpochDay(days: number): CivilDate {
