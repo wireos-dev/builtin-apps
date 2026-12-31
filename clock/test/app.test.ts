@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Capabilities_HourCycle } from "viewwire/protocol";
 import { BENCH_CAPABILITIES, Bench } from "viewwire/testing";
 import { instantOf } from "../../shared/src/dates.ts";
+import { breakLines } from "../../shared/src/lines.tsx";
 import { ClockApp, RING_NOTICE } from "../src/app.tsx";
 import { Clock } from "../src/clock.ts";
 
@@ -140,5 +141,11 @@ test("on a phone the four tabs fit, and the buttons are 44 points or more", () =
   expect(height).toBeGreaterThanOrEqual(44);
   const [, , arrowWidth, arrowHeight] = bench.rectOf("‹");
   expect(Math.min(arrowWidth, arrowHeight)).toBeGreaterThanOrEqual(44);
+  // The notice is broken into lines, which a label is not by itself.
+  const lines = breakLines(RING_NOTICE, PHONE_SCREEN[0] - 32, 12);
+  expect(lines.length).toBeGreaterThan(1);
+  for (const line of lines) {
+    expect(bench.texts()).toContain(line);
+  }
   expect(y + height).toBeLessThanOrEqual(PHONE_SCREEN[1]);
 });

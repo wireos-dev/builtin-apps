@@ -22,6 +22,7 @@ import { Questions } from "../../shared/src/confirm.ts";
 import { civilAt, daysBetween } from "../../shared/src/dates.ts";
 import { QuestionSheet } from "../../shared/src/question.tsx";
 import { type Region, formatTime, regionOf } from "../../shared/src/region.ts";
+import { Lines } from "../../shared/src/lines.tsx";
 import { STEP, Stepper } from "../../shared/src/stepper.tsx";
 import { Tap } from "../../shared/src/tap.ts";
 import {
@@ -99,6 +100,12 @@ const SMALL_FONT: Font = { size: 12 };
 const ROW_TIME_FONT: Font = { size: 32, weight: 300 };
 /** The figures of the stopwatch and the timer. */
 const BIG_FONT: Font = { size: 64, weight: 300 };
+
+/** The space around the screen's content. */
+const MARGIN = 16;
+/** About how wide New Alarm is beside the notice, with the gap: its
+ * text, about 85 on the web display, its padding, and 8. */
+const NEW_ALARM_WIDTH = 125;
 
 const FILL = { width: "fill", height: "fill" } as const;
 const FILL_WIDTH = { width: "fill", height: "fit" } as const;
@@ -441,7 +448,7 @@ export class ClockApp implements App<Msg> {
     const phone = this.width < PHONE_WIDTH;
     return (
       <Stack sizing={FILL} style={{ backgroundColor: WHITE }}>
-        <Column sizing={FILL} gap={12} padding={Insets.all(16)}>
+        <Column sizing={FILL} gap={12} padding={Insets.all(MARGIN)}>
           <Label font={TITLE_FONT} color={ACCENT} sizing={FILL_WIDTH}>
             Clock
           </Label>
@@ -485,11 +492,15 @@ export class ClockApp implements App<Msg> {
     }
   }
 
-  private notice(): View<Msg> {
+  /** RING_NOTICE, in as many lines as `width` needs. */
+  private notice(width: number): View<Msg> {
     return (
-      <Label font={SMALL_FONT} color={SECONDARY} sizing={FILL_WIDTH}>
-        {RING_NOTICE}
-      </Label>
+      <Lines
+        text={RING_NOTICE}
+        width={width}
+        font={SMALL_FONT}
+        color={SECONDARY}
+      />
     );
   }
 
@@ -673,18 +684,25 @@ export class ClockApp implements App<Msg> {
 
   private alarmsPage(): View<Msg> {
     const alarms = this.clock.alarms();
+    const newAlarm = (
+      <Button padding={this.padding} colors={STEP} onTap={{ kind: "newAlarm" }}>
+        New Alarm
+      </Button>
+    );
+    // On a phone the notice needs the whole width, above the button.
     return (
       <Column gap={10} sizing={FILL}>
-        <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
-          {this.notice()}
-          <Button
-            padding={this.padding}
-            colors={STEP}
-            onTap={{ kind: "newAlarm" }}
-          >
-            New Alarm
-          </Button>
-        </Row>
+        {this.width < PHONE_WIDTH ? (
+          <Column gap={8} horizontal="start" sizing={FILL_WIDTH}>
+            {this.notice(this.width - 2 * MARGIN)}
+            {newAlarm}
+          </Column>
+        ) : (
+          <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
+            {this.notice(this.width - 2 * MARGIN - NEW_ALARM_WIDTH)}
+            {newAlarm}
+          </Row>
+        )}
         {alarms.length === 0 ? (
           <Label font={ROW_FONT} color={SECONDARY}>
             No Alarms
@@ -869,7 +887,7 @@ export class ClockApp implements App<Msg> {
               </Button>
             </Row>
           )}
-          {this.notice()}
+          {this.notice(this.width - 2 * MARGIN)}
         </Column>
       </Scroll>
     );

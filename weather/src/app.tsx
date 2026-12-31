@@ -26,6 +26,7 @@ import {
   formatTime,
   regionOf,
 } from "../../shared/src/region.ts";
+import { Lines } from "../../shared/src/lines.tsx";
 import { STEP } from "../../shared/src/stepper.tsx";
 import { PHONE_WIDTH, buttonPadding } from "../../shared/src/touch.ts";
 import { WEATHER_SETTINGS, type WeatherSettings } from "./settings.ts";
@@ -79,6 +80,14 @@ const TITLE_FONT: Font = { size: 28, weight: 700 };
 const ROW_FONT: Font = { size: 16 };
 const SMALL_FONT: Font = { size: 12 };
 const SECTION_FONT: Font = { size: 13, weight: 600 };
+
+/** The space around the screen's content. */
+const MARGIN = 16;
+/** The space inside the box that says a fetch failed, and about how
+ * wide its Try Again is with the gap: its text, about 70 on the web
+ * display, its padding, and 8. */
+const FAILURE_PADDING = 12;
+const TRY_AGAIN_WIDTH = 110;
 
 const FILL = { width: "fill", height: "fill" } as const;
 const FILL_WIDTH = { width: "fill", height: "fit" } as const;
@@ -167,6 +176,11 @@ export class WeatherApp implements App<Msg> {
 
   viewportChanged(viewport: ViewportSize): void {
     this.width = viewport[0];
+  }
+
+  /** How wide a line of text across the screen may be. */
+  private get lineWidth(): number {
+    return this.width - 2 * MARGIN;
   }
 
   /** The padding of the buttons: larger on a phone, for a finger. */
@@ -280,7 +294,7 @@ export class WeatherApp implements App<Msg> {
     const shown = this.shown;
     return (
       <Stack sizing={FILL} style={{ backgroundColor: WHITE }}>
-        <Column sizing={FILL} gap={10} padding={Insets.all(16)}>
+        <Column sizing={FILL} gap={10} padding={Insets.all(MARGIN)}>
           <Label font={TITLE_FONT} color={ACCENT} sizing={FILL_WIDTH}>
             Weather
           </Label>
@@ -328,9 +342,12 @@ export class WeatherApp implements App<Msg> {
           </Row>
         </Scroll>
         {onlyDefault && (
-          <Label font={SMALL_FONT} color={SECONDARY} sizing={FILL_WIDTH}>
-            {NO_LOCATION}
-          </Label>
+          <Lines
+            text={NO_LOCATION}
+            width={this.lineWidth}
+            font={SMALL_FONT}
+            color={SECONDARY}
+          />
         )}
       </Column>
     );
@@ -357,9 +374,12 @@ export class WeatherApp implements App<Msg> {
           </Label>
         )}
         {search.kind === "failed" && (
-          <Label font={SMALL_FONT} color={RED} sizing={FILL_WIDTH}>
-            {`Could not search: ${search.error}`}
-          </Label>
+          <Lines
+            text={`Could not search: ${search.error}`}
+            width={this.lineWidth}
+            font={SMALL_FONT}
+            color={RED}
+          />
         )}
         {search.kind === "found" &&
           (search.places.length === 0 ? (
@@ -411,12 +431,15 @@ export class WeatherApp implements App<Msg> {
             gap={8}
             vertical="center"
             sizing={FILL_WIDTH}
-            padding={Insets.all(12)}
+            padding={Insets.all(FAILURE_PADDING)}
             style={{ backgroundColor: hex(0xffe5e3), cornerRadius: 10 }}
           >
-            <Label font={ROW_FONT} color={RED} sizing={FILL_WIDTH}>
-              {`Could not get the weather: ${status.error}`}
-            </Label>
+            <Lines
+              text={`Could not get the weather: ${status.error}`}
+              width={this.lineWidth - 2 * FAILURE_PADDING - TRY_AGAIN_WIDTH}
+              font={ROW_FONT}
+              color={RED}
+            />
             <Button
               padding={this.padding}
               colors={STEP}

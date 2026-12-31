@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Capabilities_HourCycle } from "viewwire/protocol";
 import { BENCH_CAPABILITIES, Bench } from "viewwire/testing";
 import { Settings } from "wireos";
+import { breakLines } from "../../shared/src/lines.tsx";
 import { ATTRIBUTION, NO_LOCATION, WeatherApp } from "../src/app.tsx";
 import { WEATHER_SETTINGS } from "../src/settings.ts";
 import { FORECAST_HOST, Weather, glyphOf } from "../src/weather.ts";
@@ -115,4 +116,21 @@ test("on a phone the source is above Remove, and the buttons are 44 points or mo
   // TOUCH_PADDING in shared/src/touch.ts says.
   expect(removeHeight).toBeGreaterThanOrEqual(44);
   expect(bench.rectOf("San Francisco")[3]).toBeGreaterThanOrEqual(44);
+});
+
+test("on a phone what is too long for a line is broken into lines", async () => {
+  const { bench } = open({ width: 390, offline: true });
+  await settled();
+  bench.sync();
+  const failure = breakLines(
+    "Could not get the weather: api.open-meteo.com could not be reached",
+    390 - 2 * 16 - 2 * 12 - 110,
+    16,
+  );
+  const noLocation = breakLines(NO_LOCATION, 390 - 2 * 16, 12);
+  expect(failure.length).toBeGreaterThan(1);
+  expect(noLocation.length).toBeGreaterThan(1);
+  for (const line of [...failure, ...noLocation]) {
+    expect(bench.texts()).toContain(line);
+  }
 });
