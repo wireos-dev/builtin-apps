@@ -39,6 +39,7 @@ import {
   civilAt,
   dateAt,
   daysBetween,
+  MINUTES_PER_DAY,
   formatDate,
   instantOf,
   parseDate,
@@ -54,7 +55,16 @@ import {
   regionOf,
   weekdayNames,
 } from "../../shared/src/region.ts";
-import { QuestionSheet } from "../../shared/src/question.tsx";
+import {
+  QuestionSheet,
+  SHEET_BUTTON_GAP,
+  SHEET_GAP,
+  SHEET_PADDING,
+  SHEET_RADIUS,
+  SHEET_SCRIM,
+  SHEET_TITLE_FONT,
+  sheetWidth,
+} from "../../shared/src/question.tsx";
 import { STEP, Stepper } from "../../shared/src/stepper.tsx";
 import { Tap } from "../../shared/src/tap.ts";
 import { Settings } from "wireos";
@@ -137,20 +147,92 @@ const DAY_FONT: Font = { size: 13 };
 const CHIP_FONT: Font = { size: 11 };
 const SMALL_FONT: Font = { size: 11 };
 
+// The measures here are in logical pixels, picked near those of iOS's and
+// macOS's Calendar; nothing was measured for them unless a comment says
+// so.
+
 /** How tall an hour of a day is, and how wide the times at its left. */
 export const HOUR_HEIGHT = 48;
 const GUTTER = 64;
+/** The space between the times and the hours. */
+const GUTTER_GAP = 8;
+/** The space around the screen's contents, and between its parts. */
 const PAD = 12;
+const GAP = 8;
+/** The space between the segments of the modes. */
+const SEGMENT_GAP = 2;
+/** The height of a line of `CHIP_FONT` in a day of the month. */
 const CHIP_HEIGHT = 16;
+/** The lines between days and weeks, and at the top of each hour: a
+ * hairline. */
+const HAIRLINE = 1;
+/** A day of the month: the space around its contents and between them,
+ * and the red circle around today's number, as iOS draws it. */
+const CELL_PADDING = 4;
+const CELL_GAP = 2;
+const TODAY_CIRCLE = 24;
+/** How many weeks a month shows: six, enough for a month of 31 days that
+ * starts on the last day of a week. */
+const MONTH_WEEKS = 6;
+/** The height above the month's grid and below it, which the grid's
+ * rows do not have: the padding, the header in one row, the names of the
+ * days, and the gaps. Estimated, since the app cannot measure text. */
+const MONTH_CHROME = 146;
+/** The corners of an all-day event's line in a day of the month, and of
+ * an event elsewhere. */
+const CHIP_RADIUS = 3;
+const EVENT_RADIUS = 4;
+/** The space inside an event's box, and between two boxes side by side
+ * or one above the other. */
+const EVENT_PADDING = 4;
+const EVENT_GAP = 2;
+/** The lines of an event's box: its title and its time. */
+const EVENT_LINE_GAP = 1;
+/** The room left at the right of a day's events, so that a tap there
+ * reaches the hours under them. */
+const EVENT_MARGIN = 4;
+/** The least an event's box is drawn: as long as 20 minutes, and 8 by
+ * 12, so that a short one is still seen and tapped. */
+const SHORTEST_EVENT_MINUTES = 20;
+const NARROWEST_EVENT = 8;
+const LOWEST_EVENT = 12;
+/** The line of the time it is now: its dot, and the line's thickness. */
+const NOW_DOT = 8;
+const NOW_LINE = 2;
+/** The hour a day's hours are scrolled to, one hour above, when it is
+ * not today: eight in the morning, where a working day begins. */
+const WORKDAY_HOUR = 8;
+/** The hour a new event on another day starts at, and that an all-day
+ * event takes if it stops being all-day: nine, for an hour. */
+const DEFAULT_HOUR = 9;
+/** The event's sheet is wider than a question, for the steppers of the
+ * day and the time side by side; and the width of their values,
+ * "Wed, Dec 31" and "12:45 PM". */
+const EVENT_SHEET_WIDTH = 400;
+const DAY_WIDTH = 110;
+const TIME_WIDTH = 76;
+/** The space between a when's label and its steppers, and between the
+ * two steppers. */
+const WHEN_GAP = 4;
+const STEPPER_GAP = 12;
+/** The text of the sheet's title field, 17, the body text of iOS's Human
+ * Interface Guidelines; and of its switch. */
+const SHEET_FIELD_FONT: Font = { size: 17 };
+const SHEET_SMALL_FONT: Font = { size: 15 };
+/** The corners of a text field. */
+const FIELD_RADIUS = 8;
 /** The steps of the pickers in the sheet, and of a range of hours
  * selected by dragging. */
 const TIME_STEP = 15;
 /** How tall a quarter of an hour is, and how many a day has. */
 const QUARTER = (HOUR_HEIGHT * TIME_STEP) / 60;
-const QUARTERS = (24 * 60) / TIME_STEP;
+const QUARTERS = MINUTES_PER_DAY / TIME_STEP;
+const QUARTERS_PER_HOUR = 60 / TIME_STEP;
 /** How long a press on a day's hours is held still before a drag
- * selects hours instead of scrolling them. */
+ * selects hours instead of scrolling them: between Android's long-press
+ * timeout, 400 ms, and iOS's, 500 ms. */
 export const LONG_PRESS_MS = 450;
+/** iOS's system blue, a quarter opaque, so that the hours show through. */
 const SELECTION_BACKGROUND = rgba(0, 0x7a / 0xff, 1, 0.25);
 
 /** A screen narrower than this, in logical pixels, has the header in
@@ -158,9 +240,10 @@ const SELECTION_BACKGROUND = rgba(0, 0x7a / 0xff, 1, 0.25);
  * fonts (measured on the web display), which with the padding does not
  * fit a phone held upright, 375 to 440 wide. */
 export const NARROW_WIDTH = 480;
-/** How much taller the header is in two rows: a button's height, 36,
- * and the gap between the rows. */
-const NARROW_EXTRA = 36 + 8;
+/** How much taller the header is in two rows: a button's height, 36 at
+ * the button's font and padding, and the gap between the rows. */
+const BUTTON_HEIGHT = 36;
+const NARROW_EXTRA = BUTTON_HEIGHT + GAP;
 
 const FILL = { width: "fill", height: "fill" } as const;
 const FILL_WIDTH = { width: "fill", height: "fit" } as const;
@@ -179,15 +262,15 @@ interface Draft {
 
 function minutesOf(date: CivilDate, time: CivilTime): number {
   return (
-    daysBetween({ year: 1970, month: 1, day: 1 }, date) * 1440 +
+    daysBetween({ year: 1970, month: 1, day: 1 }, date) * MINUTES_PER_DAY +
     time.hour * 60 +
     time.minute
   );
 }
 
 function civilOf(minutes: number): { date: CivilDate; time: CivilTime } {
-  const days = Math.floor(minutes / 1440);
-  const left = minutes - days * 1440;
+  const days = Math.floor(minutes / MINUTES_PER_DAY);
+  const left = minutes - days * MINUTES_PER_DAY;
   return {
     date: addDays({ year: 1970, month: 1, day: 1 }, days),
     time: { hour: Math.floor(left / 60), minute: left % 60 },
@@ -242,6 +325,8 @@ export class CalendarApp implements App<Msg> {
   private draft: Draft | undefined;
   private selection: Selection | undefined;
   private presses = 0;
+  /** Until the display says it, a small tablet held sideways, picked so
+   * that the first frame has the header in one row. */
   private viewport: ViewportSize = [800, 600];
   readonly titleField = FieldId.create();
   readonly hours = ScrollId.create();
@@ -335,7 +420,7 @@ export class CalendarApp implements App<Msg> {
         this.shown = parseDate(message.date) ?? this.shown;
         this.atToday = sameDate(this.shown, this.today());
         this.mode = "day";
-        this.scrollToHour(commands, 8);
+        this.scrollToHour(commands, WORKDAY_HOUR);
         break;
       }
       case "show":
@@ -346,7 +431,7 @@ export class CalendarApp implements App<Msg> {
             message.mode === "week"
               ? sameDate(this.weekStart(this.shown), this.weekStart(now.date))
               : sameDate(this.shown, now.date);
-          this.scrollToHour(commands, inView ? now.time.hour : 8);
+          this.scrollToHour(commands, inView ? now.time.hour : WORKDAY_HOUR);
         }
         this.mode = message.mode;
         break;
@@ -399,7 +484,7 @@ export class CalendarApp implements App<Msg> {
         this.edit({ allDay: message.on });
         break;
       case "shiftDay":
-        this.shift(message.end, message.days * 1440);
+        this.shift(message.end, message.days * MINUTES_PER_DAY);
         break;
       case "shiftTime":
         this.shift(message.end, message.minutes);
@@ -473,8 +558,9 @@ export class CalendarApp implements App<Msg> {
       hour !== undefined
         ? { hour, minute: 0 }
         : sameDate(day, now.date)
-          ? { hour: Math.min(now.time.hour + 1, 23), minute: 0 }
-          : { hour: 9, minute: 0 };
+          ? // The next hour, or the last of the day late at night.
+            { hour: Math.min(now.time.hour + 1, 23), minute: 0 }
+          : { hour: DEFAULT_HOUR, minute: 0 };
     const from = minutesOf(day, start);
     return {
       id: undefined,
@@ -499,8 +585,14 @@ export class CalendarApp implements App<Msg> {
       return {
         ...base,
         allDay: true,
-        start: minutesOf(first ?? this.shown, { hour: 9, minute: 0 }),
-        end: minutesOf(last ?? this.shown, { hour: 10, minute: 0 }),
+        start: minutesOf(first ?? this.shown, {
+          hour: DEFAULT_HOUR,
+          minute: 0,
+        }),
+        end: minutesOf(last ?? this.shown, {
+          hour: DEFAULT_HOUR + 1,
+          minute: 0,
+        }),
       };
     }
     const [start, end] = [
@@ -588,7 +680,7 @@ export class CalendarApp implements App<Msg> {
         {this.questions.current !== undefined && (
           <QuestionSheet
             question={this.questions.current}
-            width={Math.min(360, this.viewport[0] - 2 * PAD)}
+            width={sheetWidth(this.viewport[0])}
             onAnswer={(yes): Msg => ({ kind: "answer", yes })}
             ignore={{ kind: "ignore" }}
           />
@@ -612,7 +704,7 @@ export class CalendarApp implements App<Msg> {
       ["month", "Month"],
     ];
     const modeButtons = (
-      <Row gap={2}>
+      <Row gap={SEGMENT_GAP}>
         {modes.map(([mode, name]) => (
           <Button
             colors={mode === this.mode ? SELECTED : BUTTON}
@@ -650,14 +742,14 @@ export class CalendarApp implements App<Msg> {
     );
     if (this.narrow) {
       return (
-        <Column gap={8} sizing={FILL_WIDTH}>
-          <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
+        <Column gap={GAP} sizing={FILL_WIDTH}>
+          <Row gap={GAP} vertical="center" sizing={FILL_WIDTH}>
             {modeButtons}
             <Column sizing={FILL_WIDTH} />
             {today}
             {create}
           </Row>
-          <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
+          <Row gap={GAP} vertical="center" sizing={FILL_WIDTH}>
             {titleLabel}
             {previous}
             {next}
@@ -666,11 +758,11 @@ export class CalendarApp implements App<Msg> {
       );
     }
     return (
-      <Column gap={8} sizing={FILL_WIDTH}>
-        <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
+      <Column gap={GAP} sizing={FILL_WIDTH}>
+        <Row gap={GAP} vertical="center" sizing={FILL_WIDTH}>
           {modeButtons}
           <Column sizing={FILL_WIDTH} />
-          <Row gap={8} vertical="center">
+          <Row gap={GAP} vertical="center">
             {previous}
             {today}
             {next}
@@ -707,22 +799,25 @@ export class CalendarApp implements App<Msg> {
 
   private monthView(): View<Msg> {
     const first = this.weekStart({ ...this.shown, day: 1 });
-    const byDay = this.eventsByDay(first, 42);
+    const byDay = this.eventsByDay(first, MONTH_WEEKS * 7);
     const title = formatDay(this.shown, this.region, {
       month: "long",
       year: "numeric",
     });
-    const header = 146 + (this.narrow ? NARROW_EXTRA : 0);
-    const cellHeight = (this.viewport[1] - header) / 6;
+    const header = MONTH_CHROME + (this.narrow ? NARROW_EXTRA : 0);
+    const cellHeight = (this.viewport[1] - header) / MONTH_WEEKS;
+    // Under the number, at the top of the cell, as many lines of events
+    // as fit.
+    const number = TODAY_CIRCLE + CELL_PADDING + CELL_GAP;
     const chips = Math.max(
-      Math.floor((cellHeight - 30) / (CHIP_HEIGHT + 2)),
+      Math.floor((cellHeight - number) / (CHIP_HEIGHT + CELL_GAP)),
       1,
     );
-    const weeks = Array.from({ length: 6 }, (_, week) =>
+    const weeks = Array.from({ length: MONTH_WEEKS }, (_, week) =>
       Array.from({ length: 7 }, (_, day) => week * 7 + day),
     );
     return (
-      <Column sizing={FILL} gap={8} padding={Insets.all(PAD)}>
+      <Column sizing={FILL} gap={GAP} padding={Insets.all(PAD)}>
         {this.header(title)}
         <Row sizing={FILL_WIDTH}>
           {weekdayNames(this.region).map((name) => (
@@ -736,9 +831,13 @@ export class CalendarApp implements App<Msg> {
             </Label>
           ))}
         </Row>
-        <Column sizing={FILL} gap={1} style={{ backgroundColor: SEPARATOR }}>
+        <Column
+          sizing={FILL}
+          gap={HAIRLINE}
+          style={{ backgroundColor: SEPARATOR }}
+        >
           {weeks.map((days) => (
-            <Row sizing={FILL} gap={1}>
+            <Row sizing={FILL} gap={HAIRLINE}>
               {days.map((index) =>
                 this.dayCell(addDays(first, index), byDay[index] ?? [], chips),
               )}
@@ -767,15 +866,15 @@ export class CalendarApp implements App<Msg> {
       >
         <Column
           sizing={FILL}
-          gap={2}
-          padding={Insets.all(4)}
+          gap={CELL_GAP}
+          padding={Insets.all(CELL_PADDING)}
           horizontal="start"
           vertical="start"
         >
           {today ? (
             <Stack
-              sizing={{ width: 24, height: 24 }}
-              style={{ backgroundColor: RED, cornerRadius: 12 }}
+              sizing={{ width: TODAY_CIRCLE, height: TODAY_CIRCLE }}
+              style={{ backgroundColor: RED, cornerRadius: TODAY_CIRCLE / 2 }}
             >
               <Label font={DAY_FONT} color={WHITE}>
                 {number}
@@ -810,7 +909,7 @@ export class CalendarApp implements App<Msg> {
         sizing={FILL_WIDTH}
         style={
           time.kind === "allDay"
-            ? { backgroundColor: EVENT_BACKGROUND, cornerRadius: 3 }
+            ? { backgroundColor: EVENT_BACKGROUND, cornerRadius: CHIP_RADIUS }
             : {}
         }
       >
@@ -834,7 +933,7 @@ export class CalendarApp implements App<Msg> {
         sizing={FILL_WIDTH}
         style={{
           backgroundColor: EVENT_BACKGROUND,
-          cornerRadius: 4,
+          cornerRadius: EVENT_RADIUS,
           clipsChildren: true,
         }}
       >
@@ -856,10 +955,10 @@ export class CalendarApp implements App<Msg> {
     });
     const width = this.viewport[0] - 2 * PAD - GUTTER;
     return (
-      <Column sizing={FILL} gap={8} padding={Insets.all(PAD)}>
+      <Column sizing={FILL} gap={GAP} padding={Insets.all(PAD)}>
         {this.header(title)}
         {allDay.length > 0 && (
-          <Column gap={2} sizing={FILL_WIDTH}>
+          <Column gap={EVENT_GAP} sizing={FILL_WIDTH}>
             {allDay.map((event) => this.allDayBar(event, DAY_FONT))}
           </Column>
         )}
@@ -873,10 +972,14 @@ export class CalendarApp implements App<Msg> {
               {this.hourLabels()}
               {this.hoursOf(this.shown)}
             </Row>
-            {this.boxes(timed, this.shown, GUTTER, width - 4)}
-            {this.selectionBox(this.shown, GUTTER, width - 4)}
+            {this.boxes(timed, this.shown, GUTTER, width - EVENT_MARGIN)}
+            {this.selectionBox(this.shown, GUTTER, width - EVENT_MARGIN)}
             {sameDate(this.shown, this.today()) &&
-              this.nowLine(this.shown, GUTTER - 4, width + 4)}
+              this.nowLine(
+                this.shown,
+                GUTTER - NOW_DOT / 2,
+                width + NOW_DOT / 2,
+              )}
           </Stack>
         </Scroll>
       </Column>
@@ -899,23 +1002,23 @@ export class CalendarApp implements App<Msg> {
       year: "numeric",
     });
     // Seven columns, with a line between each two.
-    const column = (this.viewport[0] - 2 * PAD - GUTTER - 6) / 7;
-    const left = (index: number) => GUTTER + index * (column + 1);
+    const column = (this.viewport[0] - 2 * PAD - GUTTER - 6 * HAIRLINE) / 7;
+    const left = (index: number) => GUTTER + index * (column + HAIRLINE);
     const names = weekdayNames(this.region);
     const hasAllDay = byDay.some(([allDay]) => allDay.length > 0);
     const today = days.findIndex((day) => sameDate(day, this.today()));
     return (
-      <Column sizing={FILL} gap={8} padding={Insets.all(PAD)}>
+      <Column sizing={FILL} gap={GAP} padding={Insets.all(PAD)}>
         {this.header(title)}
-        <Row sizing={FILL_WIDTH} gap={1}>
-          <Column sizing={{ width: GUTTER - 1, height: "fit" }} />
+        <Row sizing={FILL_WIDTH} gap={HAIRLINE}>
+          <Column sizing={{ width: GUTTER - HAIRLINE, height: "fit" }} />
           {days.map((day, index) => this.weekdayHead(day, names[index] ?? ""))}
         </Row>
         {hasAllDay && (
-          <Row sizing={FILL_WIDTH} gap={1}>
-            <Column sizing={{ width: GUTTER - 1, height: "fit" }} />
+          <Row sizing={FILL_WIDTH} gap={HAIRLINE}>
+            <Column sizing={{ width: GUTTER - HAIRLINE, height: "fit" }} />
             {byDay.map(([allDay]) => (
-              <Column gap={2} sizing={FILL_WIDTH}>
+              <Column gap={EVENT_GAP} sizing={FILL_WIDTH}>
                 {allDay.map((event) => this.allDayBar(event, CHIP_FONT))}
               </Column>
             ))}
@@ -929,7 +1032,11 @@ export class CalendarApp implements App<Msg> {
           >
             <Row sizing={FILL}>
               {this.hourLabels()}
-              <Row sizing={FILL} gap={1} style={{ backgroundColor: SEPARATOR }}>
+              <Row
+                sizing={FILL}
+                gap={HAIRLINE}
+                style={{ backgroundColor: SEPARATOR }}
+              >
                 {days.map((day) => this.hoursOf(day))}
               </Row>
             </Row>
@@ -942,8 +1049,8 @@ export class CalendarApp implements App<Msg> {
             {today >= 0 &&
               this.nowLine(
                 days[today] ?? this.shown,
-                left(today) - 4,
-                column + 4,
+                left(today) - NOW_DOT / 2,
+                column + NOW_DOT / 2,
               )}
           </Stack>
         </Scroll>
@@ -961,7 +1068,7 @@ export class CalendarApp implements App<Msg> {
         widget={new Tap<Msg>({ kind: "openDay", date: formatDate(day) })}
         sizing={FILL_WIDTH}
       >
-        <Column gap={2} sizing={FILL_WIDTH}>
+        <Column gap={CELL_GAP} sizing={FILL_WIDTH}>
           <Label
             font={SMALL_FONT}
             color={SECONDARY}
@@ -972,10 +1079,14 @@ export class CalendarApp implements App<Msg> {
           </Label>
           {/* Every number is as tall as today's circle, so that the
               names line up. */}
-          <Stack sizing={{ width: "fill", height: 24 }}>
+          <Stack sizing={{ width: "fill", height: TODAY_CIRCLE }}>
             <Stack
-              sizing={{ width: 24, height: 24 }}
-              style={today ? { backgroundColor: RED, cornerRadius: 12 } : {}}
+              sizing={{ width: TODAY_CIRCLE, height: TODAY_CIRCLE }}
+              style={
+                today
+                  ? { backgroundColor: RED, cornerRadius: TODAY_CIRCLE / 2 }
+                  : {}
+              }
             >
               <Label font={DAY_FONT} color={today ? WHITE : TEXT}>
                 {number}
@@ -993,7 +1104,7 @@ export class CalendarApp implements App<Msg> {
       <Column sizing={{ width: GUTTER, height: "fill" }}>
         {Array.from({ length: 24 }, (_, hour) => (
           <Column
-            sizing={{ width: GUTTER - 8, height: HOUR_HEIGHT }}
+            sizing={{ width: GUTTER - GUTTER_GAP, height: HOUR_HEIGHT }}
             vertical="start"
           >
             <Label
@@ -1029,9 +1140,9 @@ export class CalendarApp implements App<Msg> {
       >
         {Array.from({ length: QUARTERS }, (_, quarter) => (
           <Column sizing={{ width: "fill", height: QUARTER }} vertical="start">
-            {quarter % 4 === 0 && (
+            {quarter % QUARTERS_PER_HOUR === 0 && (
               <Column
-                sizing={{ width: "fill", height: 1 }}
+                sizing={{ width: "fill", height: HAIRLINE }}
                 style={{ backgroundColor: SEPARATOR }}
               />
             )}
@@ -1054,7 +1165,7 @@ export class CalendarApp implements App<Msg> {
     }
     const [first, last] = rangeOf(selection);
     const time = (quarter: number) => {
-      const minutes = (quarter * TIME_STEP) % (24 * 60);
+      const minutes = (quarter * TIME_STEP) % MINUTES_PER_DAY;
       const at = { hour: Math.floor(minutes / 60), minute: minutes % 60 };
       return formatTime(at, this.region);
     };
@@ -1068,14 +1179,17 @@ export class CalendarApp implements App<Msg> {
         style={through}
       >
         <Stack
-          padding={Insets.all(4)}
+          padding={Insets.all(EVENT_PADDING)}
           horizontal="start"
           vertical="start"
-          sizing={{ width: width - 2, height: (last - first) * QUARTER - 2 }}
+          sizing={{
+            width: width - EVENT_GAP,
+            height: (last - first) * QUARTER - EVENT_GAP,
+          }}
           style={{
             ...through,
             backgroundColor: SELECTION_BACKGROUND,
-            cornerRadius: 4,
+            cornerRadius: EVENT_RADIUS,
             clipsChildren: true,
           }}
         >
@@ -1095,7 +1209,7 @@ export class CalendarApp implements App<Msg> {
    * day. */
   private minuteOfDay(instant: number, day: CivilDate): number {
     const start = startOfDay(day, this.zone);
-    return Math.min(Math.max((instant - start) / 60_000, 0), 24 * 60);
+    return Math.min(Math.max((instant - start) / 60_000, 0), MINUTES_PER_DAY);
   }
 
   /** The timed events of `day`, each where its time is, side by side
@@ -1113,7 +1227,10 @@ export class CalendarApp implements App<Msg> {
         return {
           event,
           top,
-          bottom: Math.max(this.minuteOfDay(time.end, day), top + 20),
+          bottom: Math.max(
+            this.minuteOfDay(time.end, day),
+            top + SHORTEST_EVENT_MINUTES,
+          ),
         };
       }),
     ).map(({ item, lane, lanes }) => {
@@ -1136,20 +1253,23 @@ export class CalendarApp implements App<Msg> {
             widget={
               new Tap<Msg>(
                 { kind: "editEvent", id: event.id },
-                { padding: Insets.all(4) },
+                { padding: Insets.all(EVENT_PADDING) },
               )
             }
             sizing={{
-              width: Math.max(laneWidth - 2, 8),
-              height: Math.max(((bottom - top) * HOUR_HEIGHT) / 60 - 2, 12),
+              width: Math.max(laneWidth - EVENT_GAP, NARROWEST_EVENT),
+              height: Math.max(
+                ((bottom - top) * HOUR_HEIGHT) / 60 - EVENT_GAP,
+                LOWEST_EVENT,
+              ),
             }}
             style={{
               backgroundColor: EVENT_BACKGROUND,
-              cornerRadius: 4,
+              cornerRadius: EVENT_RADIUS,
               clipsChildren: true,
             }}
           >
-            <Column gap={1} horizontal="start">
+            <Column gap={EVENT_LINE_GAP} horizontal="start">
               <Label font={{ ...CHIP_FONT, weight: 600 }} color={EVENT_TEXT}>
                 {event.title}
               </Label>
@@ -1169,7 +1289,7 @@ export class CalendarApp implements App<Msg> {
     return (
       <Stack
         sizing={FILL_WIDTH}
-        padding={{ left, top: top - 4, right: 0, bottom: 0 }}
+        padding={{ left, top: top - NOW_DOT / 2, right: 0, bottom: 0 }}
         horizontal="start"
         vertical="start"
         style={{ pointerTransparent: true }}
@@ -1180,11 +1300,11 @@ export class CalendarApp implements App<Msg> {
           style={{ pointerTransparent: true }}
         >
           <Column
-            sizing={{ width: 8, height: 8 }}
-            style={{ backgroundColor: RED, cornerRadius: 4 }}
+            sizing={{ width: NOW_DOT, height: NOW_DOT }}
+            style={{ backgroundColor: RED, cornerRadius: NOW_DOT / 2 }}
           />
           <Column
-            sizing={{ width: "fill", height: 2 }}
+            sizing={{ width: "fill", height: NOW_LINE }}
             style={{ backgroundColor: RED }}
           />
         </Row>
@@ -1193,7 +1313,7 @@ export class CalendarApp implements App<Msg> {
   }
 
   private sheet(draft: Draft): View<Msg> {
-    const width = Math.min(400, this.viewport[0] - 2 * PAD);
+    const width = sheetWidth(this.viewport[0], EVENT_SHEET_WIDTH);
     const [start, end] = [civilOf(draft.start), civilOf(draft.end)];
     const day = (date: CivilDate) =>
       formatDay(date, this.region, {
@@ -1202,21 +1322,21 @@ export class CalendarApp implements App<Msg> {
         day: "numeric",
       });
     const when = (isEnd: boolean, at: { date: CivilDate; time: CivilTime }) => (
-      <Column gap={4} sizing={FILL_WIDTH} horizontal="start">
+      <Column gap={WHEN_GAP} sizing={FILL_WIDTH} horizontal="start">
         <Label font={SMALL_FONT} color={SECONDARY}>
           {isEnd ? "Ends" : "Starts"}
         </Label>
-        <Row gap={12} vertical="center">
+        <Row gap={STEPPER_GAP} vertical="center">
           <Stepper
             text={day(at.date)}
-            width={110}
+            width={DAY_WIDTH}
             onPrevious={{ kind: "shiftDay", end: isEnd, days: -1 }}
             onNext={{ kind: "shiftDay", end: isEnd, days: 1 }}
           />
           {!draft.allDay && (
             <Stepper
               text={formatTime(at.time, this.region)}
-              width={76}
+              width={TIME_WIDTH}
               onPrevious={{
                 kind: "shiftTime",
                 end: isEnd,
@@ -1237,20 +1357,25 @@ export class CalendarApp implements App<Msg> {
           )
         }
         sizing={FILL}
-        style={{ backgroundColor: rgba(0, 0, 0, 0.3) }}
+        style={{ backgroundColor: SHEET_SCRIM }}
       >
         <Widget
-          widget={new Tap<Msg>({ kind: "ignore" }, { padding: Insets.all(16) })}
+          widget={
+            new Tap<Msg>(
+              { kind: "ignore" },
+              { padding: Insets.all(SHEET_PADDING) },
+            )
+          }
           sizing={{ width, height: "fit" }}
-          style={{ backgroundColor: WHITE, cornerRadius: 14 }}
+          style={{ backgroundColor: WHITE, cornerRadius: SHEET_RADIUS }}
         >
-          <Column gap={14} sizing={FILL_WIDTH}>
-            <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
+          <Column gap={SHEET_GAP} sizing={FILL_WIDTH}>
+            <Row gap={SHEET_BUTTON_GAP} vertical="center" sizing={FILL_WIDTH}>
               <Button colors={BUTTON} onTap={{ kind: "cancel" }}>
                 Cancel
               </Button>
               <Label
-                font={{ size: 17, weight: 600 }}
+                font={SHEET_TITLE_FONT}
                 color={TEXT}
                 alignment={HorizontalAlignment.CENTER}
                 sizing={FILL_WIDTH}
@@ -1265,19 +1390,19 @@ export class CalendarApp implements App<Msg> {
               id={this.titleField}
               text={draft.title}
               placeholder="Title"
-              font={{ size: 17 }}
+              font={SHEET_FIELD_FONT}
               color={TEXT}
               onChange={(text) => ({ kind: "title", text })}
               onSubmit={() => ({ kind: "save" })}
               sizing={FILL_WIDTH}
-              style={{ backgroundColor: FIELD, cornerRadius: 8 }}
+              style={{ backgroundColor: FIELD, cornerRadius: FIELD_RADIUS }}
             />
             <Widget
               widget={new Tap<Msg>({ kind: "allDay", on: !draft.allDay })}
               sizing={FILL_WIDTH}
             >
-              <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
-                <Label font={{ size: 15 }} color={TEXT} sizing={FILL_WIDTH}>
+              <Row gap={SHEET_BUTTON_GAP} vertical="center" sizing={FILL_WIDTH}>
+                <Label font={SHEET_SMALL_FONT} color={TEXT} sizing={FILL_WIDTH}>
                   All-day
                 </Label>
                 <Toggle
