@@ -27,6 +27,7 @@ import {
   regionOf,
 } from "../../shared/src/region.ts";
 import { STEP } from "../../shared/src/stepper.tsx";
+import { PHONE_WIDTH, buttonPadding } from "../../shared/src/touch.ts";
 import { WEATHER_SETTINGS, type WeatherSettings } from "./settings.ts";
 import {
   DEFAULT_PLACE,
@@ -166,6 +167,11 @@ export class WeatherApp implements App<Msg> {
 
   viewportChanged(viewport: ViewportSize): void {
     this.width = viewport[0];
+  }
+
+  /** The padding of the buttons: larger on a phone, for a finger. */
+  private get padding(): Insets | undefined {
+    return buttonPadding(this.width);
   }
 
   tickInterval(): number {
@@ -312,6 +318,7 @@ export class WeatherApp implements App<Msg> {
           <Row gap={6}>
             {places.map((place) => (
               <Button
+                padding={this.padding}
                 colors={place.id === shown?.id ? SELECTED : STEP}
                 onTap={{ kind: "choose", id: place.id }}
               >
@@ -363,7 +370,11 @@ export class WeatherApp implements App<Msg> {
             <Scroll axis="horizontal" sizing={FILL_WIDTH}>
               <Row gap={6}>
                 {search.places.map((place, index) => (
-                  <Button colors={STEP} onTap={{ kind: "add", index }}>
+                  <Button
+                    padding={this.padding}
+                    colors={STEP}
+                    onTap={{ kind: "add", index }}
+                  >
                     {place.region === ""
                       ? place.name
                       : `${place.name}, ${place.region}`}
@@ -379,6 +390,20 @@ export class WeatherApp implements App<Msg> {
   private placeView(place: Place): View<Msg> {
     const status = this.weather.status(place.id);
     const forecast = forecastOf(status);
+    const attribution = (
+      <Label font={SMALL_FONT} color={SECONDARY} sizing={FILL_WIDTH}>
+        {ATTRIBUTION}
+      </Label>
+    );
+    const remove = (
+      <Button
+        padding={this.padding}
+        colors={DANGER}
+        onTap={{ kind: "remove", id: place.id }}
+      >
+        {`Remove ${place.name}`}
+      </Button>
+    );
     return (
       <Column gap={12} sizing={FILL_WIDTH}>
         {status.kind === "failed" && (
@@ -392,7 +417,11 @@ export class WeatherApp implements App<Msg> {
             <Label font={ROW_FONT} color={RED} sizing={FILL_WIDTH}>
               {`Could not get the weather: ${status.error}`}
             </Label>
-            <Button colors={STEP} onTap={{ kind: "retry" }}>
+            <Button
+              padding={this.padding}
+              colors={STEP}
+              onTap={{ kind: "retry" }}
+            >
               Try Again
             </Button>
           </Row>
@@ -412,19 +441,24 @@ export class WeatherApp implements App<Msg> {
             {this.card(place, forecast)}
             {this.hours(forecast.hours)}
             {this.days(forecast.days)}
-            <Label font={SMALL_FONT} color={SECONDARY}>
+            <Label font={SMALL_FONT} color={SECONDARY} sizing={FILL_WIDTH}>
               {`Updated ${this.localTime(forecast.current.time)}, ${place.name} time`}
             </Label>
           </Column>
         )}
-        <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
-          <Label font={SMALL_FONT} color={SECONDARY} sizing={FILL_WIDTH}>
-            {ATTRIBUTION}
-          </Label>
-          <Button colors={DANGER} onTap={{ kind: "remove", id: place.id }}>
-            {`Remove ${place.name}`}
-          </Button>
-        </Row>
+        {this.width < PHONE_WIDTH ? (
+          // A phone has no room for both in a row: the attribution
+          // would be cut off.
+          <Column gap={8} horizontal="start" sizing={FILL_WIDTH}>
+            {attribution}
+            {remove}
+          </Column>
+        ) : (
+          <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
+            {attribution}
+            {remove}
+          </Row>
+        )}
       </Column>
     );
   }
@@ -498,7 +532,7 @@ export class WeatherApp implements App<Msg> {
     const unit = this.unit;
     return (
       <Column gap={6} sizing={FILL_WIDTH}>
-        <Label font={SECTION_FONT} color={SECONDARY}>
+        <Label font={SECTION_FONT} color={SECONDARY} sizing={FILL_WIDTH}>
           NEXT HOURS
         </Label>
         <Scroll axis="horizontal" sizing={FILL_WIDTH}>
@@ -543,7 +577,7 @@ export class WeatherApp implements App<Msg> {
     const unit = this.unit;
     return (
       <Column gap={6} sizing={FILL_WIDTH}>
-        <Label font={SECTION_FONT} color={SECONDARY}>
+        <Label font={SECTION_FONT} color={SECONDARY} sizing={FILL_WIDTH}>
           {`${days.length}-DAY FORECAST`}
         </Label>
         <Column

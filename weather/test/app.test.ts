@@ -11,7 +11,9 @@ import places from "./places.json" with { type: "json" };
 /** Lets what waits on promises run. */
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function open(options: { locale?: string; offline?: boolean } = {}) {
+function open(
+  options: { locale?: string; offline?: boolean; width?: number } = {},
+) {
   const network = { up: options.offline !== true };
   const weather = new Weather(async (url) => {
     if (!network.up) {
@@ -20,7 +22,7 @@ function open(options: { locale?: string; offline?: boolean } = {}) {
     return new URL(url).host === FORECAST_HOST ? forecast : places;
   });
   const settings = Settings.local(WEATHER_SETTINGS);
-  const bench = new Bench(new WeatherApp(weather, { settings }));
+  const bench = new Bench(new WeatherApp(weather, { settings }), options.width);
   bench.capabilities({
     ...BENCH_CAPABILITIES,
     timeZone: "America/Los_Angeles",
@@ -99,4 +101,18 @@ test("a city is searched for, added, shown, and removed", async () => {
   bench.resize(800, 1600);
   bench.tapText("Remove Taipei");
   expect(weather.places().length).toBe(1);
+});
+
+test("on a phone the source is above Remove, and the buttons are 44 points or more", async () => {
+  // An iPhone held upright.
+  const { bench } = open({ width: 390 });
+  await settled();
+  bench.sync();
+  const [, attributionY, , attributionHeight] = bench.rectOf(ATTRIBUTION);
+  const [, removeY, , removeHeight] = bench.rectOf("Remove San Francisco");
+  expect(removeY).toBeGreaterThanOrEqual(attributionY + attributionHeight);
+  // The least touch target of Apple's Human Interface Guidelines, as
+  // TOUCH_PADDING in shared/src/touch.ts says.
+  expect(removeHeight).toBeGreaterThanOrEqual(44);
+  expect(bench.rectOf("San Francisco")[3]).toBeGreaterThanOrEqual(44);
 });
