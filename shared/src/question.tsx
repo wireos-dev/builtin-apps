@@ -1,6 +1,8 @@
 // The question an app asks before an AI agent changes its data, drawn as
 // a card over the app's screen: what is to be done, and Cancel beside
-// the button that says yes.
+// the button that says yes. Its texts are broken into lines that fit the
+// card, which is as tall as they make it, so that a long title is read
+// whole and the buttons stay at the card's foot.
 
 import {
   type Font,
@@ -12,6 +14,7 @@ import {
 } from "viewwire";
 import { views } from "viewwire/jsx";
 import type { Question } from "./confirm.ts";
+import { breakLines } from "./lines.tsx";
 import { STEP } from "./stepper.tsx";
 import { Tap } from "./tap.ts";
 
@@ -49,6 +52,17 @@ export const SHEET_GAP = 14;
  * lines of its details. */
 export const SHEET_BUTTON_GAP = 8;
 const DETAIL_GAP = 4;
+/** The space between the lines of one text broken into several, as
+ * Lines in lines.tsx has it. */
+const LINE_GAP = 2;
+/** The most lines the title and each detail take, the last of them cut
+ * with an ellipsis. Picked, not measured: four lines, about 160
+ * characters on a phone, hold an item's title of a sentence or two
+ * whole, and bound the card's height however long the title is, up to
+ * the 1024 characters that Calendar and Reminders take. */
+export const MOST_TITLE_LINES = 2;
+export const MOST_DETAIL_LINES = 4;
+const ELLIPSIS = "\u2026";
 /** A sheet's title: 17, the body text of iOS's Human Interface
  * Guidelines, semibold, as an alert's title. */
 export const SHEET_TITLE_FONT: Font = { size: 17, weight: 600 };
@@ -60,6 +74,26 @@ const FILL_WIDTH = { width: "fill", height: "fit" } as const;
  * narrow screen, with `SHEET_MARGIN` at each side. */
 export function sheetWidth(width: number, widest = SHEET_WIDTH): number {
   return Math.min(widest, width - 2 * SHEET_MARGIN);
+}
+
+/** `text` in lines that fit `width` in `font`, a line break of its own
+ * starting a line, and at most `most` of them, the last ending with an
+ * ellipsis when some were left out. */
+export function questionLines(
+  text: string,
+  width: number,
+  font: Font,
+  most: number,
+): string[] {
+  const lines = text
+    .split("\n")
+    .flatMap((paragraph) => breakLines(paragraph, width, font.size));
+  if (lines.length <= most) {
+    return lines;
+  }
+  const kept = lines.slice(0, most);
+  kept[most - 1] = `${kept[most - 1] ?? ""}${ELLIPSIS}`;
+  return kept;
 }
 
 export interface QuestionSheetProps<Msg> {
@@ -77,6 +111,8 @@ export interface QuestionSheetProps<Msg> {
 export function QuestionSheet<Msg>(props: QuestionSheetProps<Msg>): View<Msg> {
   const { Button, Column, Label, Row, Widget } = views<Msg>();
   const { question } = props;
+  /** How wide the texts may be: the card's width inside its padding. */
+  const inner = props.width - 2 * SHEET_PADDING;
   return (
     <Widget
       widget={
@@ -96,24 +132,42 @@ export function QuestionSheet<Msg>(props: QuestionSheetProps<Msg>): View<Msg> {
         style={{ backgroundColor: WHITE, cornerRadius: SHEET_RADIUS }}
       >
         <Column gap={SHEET_GAP} sizing={FILL_WIDTH}>
-          <Label
-            font={SHEET_TITLE_FONT}
-            color={TEXT}
-            alignment={HorizontalAlignment.CENTER}
-            sizing={FILL_WIDTH}
-          >
-            {question.title}
-          </Label>
-          <Column gap={DETAIL_GAP} sizing={FILL_WIDTH} horizontal="start">
-            {question.details.map((line, index) => (
+          <Column gap={LINE_GAP} sizing={FILL_WIDTH}>
+            {questionLines(
+              question.title,
+              inner,
+              SHEET_TITLE_FONT,
+              MOST_TITLE_LINES,
+            ).map((line) => (
               <Label
-                font={index === 0 ? FIRST_FONT : DETAIL_FONT}
-                color={index === 0 ? TEXT : SECONDARY}
+                font={SHEET_TITLE_FONT}
+                color={TEXT}
+                alignment={HorizontalAlignment.CENTER}
                 sizing={FILL_WIDTH}
               >
                 {line}
               </Label>
             ))}
+          </Column>
+          <Column gap={DETAIL_GAP} sizing={FILL_WIDTH} horizontal="start">
+            {question.details.map((detail, index) => {
+              const font = index === 0 ? FIRST_FONT : DETAIL_FONT;
+              return (
+                <Column gap={LINE_GAP} sizing={FILL_WIDTH} horizontal="start">
+                  {questionLines(detail, inner, font, MOST_DETAIL_LINES).map(
+                    (line) => (
+                      <Label
+                        font={font}
+                        color={index === 0 ? TEXT : SECONDARY}
+                        sizing={FILL_WIDTH}
+                      >
+                        {line}
+                      </Label>
+                    ),
+                  )}
+                </Column>
+              );
+            })}
           </Column>
           <Row gap={SHEET_BUTTON_GAP} vertical="center" sizing={FILL_WIDTH}>
             <Button
