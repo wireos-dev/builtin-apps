@@ -136,8 +136,12 @@ const EVENTS_OUT: ObjectSchema = {
 
 const HOUR = 60 * 60 * 1000;
 
-function zoneOf(args: Readonly<Record<string, unknown>>): string {
-  const zone = (args.timeZone as string | undefined) ?? "UTC";
+/** The time zone the arguments name, or else `fallback`. */
+function zoneOf(
+  args: Readonly<Record<string, unknown>>,
+  fallback = "UTC",
+): string {
+  const zone = (args.timeZone as string | undefined) ?? fallback;
   if (!isTimeZone(zone)) {
     throw new ToolError(`there is no time zone ${zone}`);
   }
@@ -145,14 +149,38 @@ function zoneOf(args: Readonly<Record<string, unknown>>): string {
 }
 
 /** When an event is, from the arguments, or `undefined` if they say
- * nothing of it. */
+ * nothing of it. For a timed event that is changed, `was`, what is left
+ * out stays as it was: its time zone, its start, and with a new start
+ * its length, so that "make it 1 pm" is one change, and the zone of an
+ * event is never lost to UTC by leaving it out. */
 function timeOf(
   args: Readonly<Record<string, unknown>>,
+  was?: EventTime,
 ): EventTime | undefined {
-  const { start, end, startDate, endDate } = args as Record<
+  const { start, end, startDate, endDate, timeZone } = args as Record<
     string,
     string | undefined
   >;
+  if (
+    was?.kind === "timed" &&
+    startDate === undefined &&
+    endDate === undefined &&
+    (start !== undefined || end !== undefined || timeZone !== undefined)
+  ) {
+    const from = start === undefined ? was.start : Date.parse(start);
+    const to =
+      end !== undefined
+        ? Date.parse(end)
+        : start !== undefined
+          ? from + (was.end - was.start)
+          : was.end;
+    return {
+      kind: "timed",
+      start: from,
+      end: to,
+      timeZone: zoneOf(args, was.timeZone),
+    };
+  }
   const timed = start !== undefined || end !== undefined;
   const allDay = startDate !== undefined || endDate !== undefined;
   if (timed && allDay) {
@@ -221,6 +249,49 @@ export function whenOf(
   const from = `${day(start.date)}, ${formatTime(start.time, region)}`;
   const sameDay = day(start.date) === day(end.date);
   return `${from} – ${sameDay ? "" : `${day(end.date)}, `}${formatTime(end.time, region)}`;
+}
+
+/** Whether two times are the same. */
+function sameTime(a: EventTime, b: EventTime): boolean {
+  return a.kind === "timed" && b.kind === "timed"
+    ? a.start === b.start && a.end === b.end && a.timeZone === b.timeZone
+    : a.kind === "allDay" &&
+        b.kind === "allDay" &&
+        a.startDate === b.startDate &&
+        a.endDate === b.endDate;
+}
+
+/** An event at the same time as another, as a result names it. */
+interface Overlap {
+  readonly id: string;
+  readonly title: string;
+  readonly start?: string;
+  readonly end?: string;
+}
+
+/** `result` with `overlaps`, the events at the same time, if any. */
+function withOverlaps(
+  result: ShownEvent,
+  overlaps: readonly CalendarEvent[],
+): ShownEvent & { overlaps?: Overlap[] } {
+  if (overlaps.length === 0) {
+    return result;
+  }
+  return {
+    ...result,
+    overlaps: overlaps.map((event) => {
+      const { id, title, start, end } = shown(event);
+      return { id, title, ...(start === undefined ? {} : { start, end }) };
+    }),
+  };
+}
+
+/** The line of a question that names the events at the same time, if
+ * any, so that the user sees a clash before saying yes. */
+function overlapLine(overlaps: readonly CalendarEvent[]): string[] {
+  return overlaps.length === 0
+    ? []
+    : [`At the same time: ${overlaps.map((event) => event.title).join(", ")}`];
 }
 
 /** What the calendar's tools need beyond the calendar. */
@@ -317,7 +388,7 @@ export function calendarTools(
         name: "create_event",
         title: "Create an event",
         description:
-          "Makes an event: a timed one with start and end, or an all-day one with startDate and endDate.",
+          "Makes an event: a timed one with start and end, or an all-day one with startDate and endDate. The result lists in `overlaps` the timed events at the same time, if any.",
         inputSchema: {
           type: "object",
           properties: { title: TITLE, notes: NOTES, ...WHEN },
@@ -342,16 +413,20 @@ export function calendarTools(
           ...(notes === undefined ? {} : { notes }),
         };
         reported(() => calendar.validate(input));
+        const overlaps = calendar.overlapping(time);
         await confirmed(
           {
             title: "Add this event?",
-            details: lines(input),
+            details: [...lines(input), ...overlapLine(overlaps)],
             confirm: "Add",
             destructive: false,
           },
           `add the event ${JSON.stringify(title)}`,
         );
-        return shown(reported(() => calendar.create(input)));
+        return withOverlaps(
+          shown(reported(() => calendar.create(input))),
+          overlaps,
+        );
       },
     )
     .tool(
@@ -359,7 +434,7 @@ export function calendarTools(
         name: "update_event",
         title: "Change an event",
         description:
-          "Changes an event's title, notes, or time: what is left out stays.",
+          "Changes an event's title, notes, or time in one call: what is left out stays. A new start keeps the event's length unless end is given, and its time zone stays unless timeZone is given. Nothing is asked of the user when nothing would change. The result lists in `overlaps` the timed events at the new time, if any.",
         inputSchema: {
           type: "object",
           properties: { id: ID, title: TITLE, notes: NOTES, ...WHEN },
@@ -378,15 +453,28 @@ export function calendarTools(
           title?: string;
           notes?: string;
         };
-        const time = timeOf(args);
+        const current = calendar.get(id);
+        if (current === undefined) {
+          throw new ToolError(`there is no event ${id}`);
+        }
+        const time = timeOf(args, current.time);
         const patch = {
           ...(title === undefined ? {} : { title }),
           ...(notes === undefined ? {} : { notes }),
           ...(time === undefined ? {} : { time }),
         };
         const changed = reported(() => calendar.patched(id, patch));
-        // The event is there, or patched would have thrown.
-        const event = calendar.get(id) ?? changed;
+        const event = current;
+        if (
+          changed.title === event.title &&
+          changed.notes === event.notes &&
+          sameTime(changed.time, event.time)
+        ) {
+          // Asked again for what it is, the user would have to say yes
+          // to nothing.
+          return { unchanged: true, event: shown(event) };
+        }
+        const overlaps = calendar.overlapping(changed.time, id);
         const was = whenOf(event.time, region(), now());
         const when = whenOf(changed.time, region(), now());
         const details = [
@@ -395,6 +483,7 @@ export function calendarTools(
             : `${event.title} → ${changed.title}`,
           ...(was === when ? [when] : [was, `→ ${when}`]),
           ...(changed.notes === event.notes ? [] : ["New notes"]),
+          ...(sameTime(changed.time, event.time) ? [] : overlapLine(overlaps)),
         ];
         await confirmed(
           {
@@ -405,7 +494,10 @@ export function calendarTools(
           },
           `change the event ${JSON.stringify(event.title)}`,
         );
-        return shown(reported(() => calendar.update(id, patch)));
+        const updated = shown(reported(() => calendar.update(id, patch)));
+        return sameTime(changed.time, event.time)
+          ? updated
+          : withOverlaps(updated, overlaps);
       },
     )
     .tool(

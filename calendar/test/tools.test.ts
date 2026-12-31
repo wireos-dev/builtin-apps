@@ -318,3 +318,115 @@ test("a question's day of another year says its year", () => {
   expect(whenOf(time, REGION, start)).toStartWith("Fri, Jan 7, ");
   expect(whenOf(time, REGION, start)).not.toContain("2028");
 });
+
+test("a new start keeps the event's time zone and length, in one change", async () => {
+  const { calendar, call, asked } = setUp();
+  const made = await call("create_event", {
+    title: "Lunch with Amy",
+    start: "2027-01-01T12:00:00+08:00",
+    end: "2027-01-01T13:30:00+08:00",
+    timeZone: "Asia/Taipei",
+  });
+  const { id } = made.structuredContent as { id: string };
+  const moved = await call("update_event", {
+    id,
+    start: "2027-01-01T13:00:00+08:00",
+  });
+  expect(moved.structuredContent).toMatchObject({
+    start: "2027-01-01T05:00:00.000Z",
+    end: "2027-01-01T06:30:00.000Z",
+    timeZone: "Asia/Taipei",
+  });
+  expect(asked).toHaveLength(2);
+  // An end alone keeps the start.
+  await call("update_event", { id, end: "2027-01-01T15:00:00+08:00" });
+  expect(calendar.get(id)?.time).toMatchObject({
+    start: Date.parse("2027-01-01T05:00:00Z"),
+    end: Date.parse("2027-01-01T07:00:00Z"),
+    timeZone: "Asia/Taipei",
+  });
+  // A time zone alone keeps the times.
+  await call("update_event", { id, timeZone: "Asia/Tokyo" });
+  expect(calendar.get(id)?.time).toMatchObject({
+    start: Date.parse("2027-01-01T05:00:00Z"),
+    timeZone: "Asia/Tokyo",
+  });
+});
+
+test("a change to what is there already asks nothing, and says so", async () => {
+  const { calendar, call, asked } = setUp();
+  const { id } = calendar.create({
+    title: "Lunch",
+    time: {
+      kind: "timed",
+      start: Date.parse("2027-01-01T05:00:00Z"),
+      end: Date.parse("2027-01-01T06:00:00Z"),
+      timeZone: "Asia/Taipei",
+    },
+  });
+  const updated = calendar.get(id)?.updated;
+  const same = await call("update_event", {
+    id,
+    title: "Lunch",
+    start: "2027-01-01T13:00:00+08:00",
+    end: "2027-01-01T14:00:00+08:00",
+    timeZone: "Asia/Taipei",
+  });
+  expect(same.isError).toBe(false);
+  expect(same.structuredContent).toMatchObject({
+    unchanged: true,
+    event: { id, title: "Lunch", timeZone: "Asia/Taipei" },
+  });
+  expect(asked).toEqual([]);
+  expect(calendar.get(id)?.updated).toBe(updated);
+  const missing = await call("update_event", {
+    id: "00000000-0000-4000-8000-00000000ffff",
+    title: "x",
+  });
+  expect(missing.isError).toBe(true);
+});
+
+test("an event at the same time is said in the question and the result", async () => {
+  const { calendar, call, asked } = setUp();
+  const dentist = calendar.create({
+    title: "Dentist",
+    time: {
+      kind: "timed",
+      start: Date.parse("2027-01-05T06:00:00Z"),
+      end: Date.parse("2027-01-05T07:00:00Z"),
+      timeZone: "Asia/Taipei",
+    },
+  });
+  const made = await call("create_event", {
+    title: "Meeting with Sam",
+    start: "2027-01-05T14:30:00+08:00",
+    timeZone: "Asia/Taipei",
+  });
+  expect(asked[0]?.details.at(-1)).toBe("At the same time: Dentist");
+  expect((made.structuredContent as { overlaps: unknown }).overlaps).toEqual([
+    {
+      id: dentist.id,
+      title: "Dentist",
+      start: "2027-01-05T06:00:00.000Z",
+      end: "2027-01-05T07:00:00.000Z",
+    },
+  ]);
+  // Moved clear of it, the meeting overlaps nothing, and is not its own
+  // overlap.
+  const { id } = made.structuredContent as { id: string };
+  const moved = await call("update_event", {
+    id,
+    start: "2027-01-05T15:00:00+08:00",
+  });
+  expect(moved.structuredContent).not.toHaveProperty("overlaps");
+  expect(asked[1]?.details).not.toContain("At the same time: Dentist");
+  // Moved back onto it, it does.
+  const back = await call("update_event", {
+    id,
+    start: "2027-01-05T14:00:00+08:00",
+  });
+  expect(asked[2]?.details.at(-1)).toBe("At the same time: Dentist");
+  expect(
+    (back.structuredContent as { overlaps: { title: string }[] }).overlaps,
+  ).toMatchObject([{ title: "Dentist" }]);
+});
