@@ -776,6 +776,7 @@ export class NotesApp implements App<Msg> {
             text={note.markdown}
             font={this.bodyFont()}
             color={TEXT}
+            accent={ACCENT}
             padding={{ x: EDITOR_PADDING, y: EDITOR_PADDING }}
             onChange={(text) => ({ kind: "edited", text })}
             onFocus={(on) => ({ kind: "editing", on })}

@@ -142,6 +142,17 @@ test("search finds notes in every folder", () => {
   expect(bench.texts()).toContain("Meeting");
 });
 
+test("a checked checklist box is drawn in Notes' yellow", () => {
+  const { bench } = open();
+  bench.tapText("New Note");
+  // ACCENT of app.tsx, 0xd9a400, which the display keeps in 32-bit
+  // floats.
+  const [red, green, blue] = editor(bench).accent;
+  expect(red).toBeCloseTo(0xd9 / 255, 6);
+  expect(green).toBeCloseTo(0xa4 / 255, 6);
+  expect(blue).toBe(0);
+});
+
 test("a narrow screen shows one pane at a time", () => {
   const { bench } = open(400);
   expect(bench.texts()).not.toContain("Folders");
