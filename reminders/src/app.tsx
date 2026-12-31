@@ -116,8 +116,9 @@ const SEPARATOR_HEIGHT = 1;
 const ALERT_PADDING = 12;
 const ALERT_RADIUS = 10;
 const LINE_GAP = 2;
-/** An alert's title: a reminder's text, `ROW_FONT`, semibold. */
-const ALERT_TITLE_FONT: Font = { ...ROW_FONT, weight: 600 };
+/** An alert's title: a reminder's text, in the title of the shared
+ * sheets, so that every title over a panel is alike. */
+const ALERT_TITLE_FONT: Font = SHEET_TITLE_FONT;
 /** A reminder's row: the space around it, and between the circle and
  * the text. */
 const ROW_PADDING = 10;
