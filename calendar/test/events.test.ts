@@ -190,3 +190,31 @@ test("all-day events are ordered by their first day, then by title", () => {
     "Breakfast id-5",
   ]);
 });
+
+test("the timed events that overlap a time are found, but not one that only touches it", () => {
+  const { calendar } = makeCalendar();
+  const day = "2026-12-29";
+  calendar.create({ title: "Dentist", time: timed(at(day, 14), at(day, 15)) });
+  calendar.create({ title: "Gym", time: timed(at(day, 13), at(day, 14)) });
+  calendar.create({ title: "Late", time: timed(at(day, 14, 30), at(day, 16)) });
+  calendar.create({
+    title: "Trip",
+    time: { kind: "allDay", startDate: day, endDate: day },
+  });
+  const meeting = timed(at(day, 14), at(day, 15));
+  const titles = (events: { title: string }[]) => events.map((e) => e.title);
+  expect(titles(calendar.overlapping(meeting))).toEqual(["Dentist", "Late"]);
+  // An event does not overlap itself, as it is moved.
+  expect(titles(calendar.overlapping(meeting, "id-1"))).toEqual(["Late"]);
+  // Across midnight, in another zone than the events were made in.
+  const night = {
+    kind: "timed",
+    start: at(day, 15, 30),
+    end: at("2026-12-30", 1),
+    timeZone: "America/New_York",
+  } as const;
+  expect(titles(calendar.overlapping(night))).toEqual(["Late"]);
+  expect(
+    calendar.overlapping({ kind: "allDay", startDate: day, endDate: day }),
+  ).toEqual([]);
+});

@@ -6,6 +6,8 @@
 import {
   type DateString,
   addDays,
+  dateAt,
+  formatDate,
   isTimeZone,
   parseDate,
   startOfDay,
@@ -215,6 +217,32 @@ export class Calendar {
         startDate: from,
         endDate: to,
       })
+      .sort(byTime);
+  }
+
+  /** The timed events, other than `except`, that overlap `time`, a
+   * timed event's, by when they start: none for an all-day event, which
+   * takes no hour of the day. An event that ends as another starts does
+   * not overlap it. */
+  overlapping(time: EventTime, except?: string): CalendarEvent[] {
+    if (time.kind !== "timed") {
+      return [];
+    }
+    const day = (instant: number) => formatDate(dateAt(instant, time.timeZone));
+    return this.store
+      .overlapping({
+        start: time.start,
+        end: time.end,
+        startDate: day(time.start),
+        endDate: day(time.end),
+      })
+      .filter(
+        (event) =>
+          event.id !== except &&
+          event.time.kind === "timed" &&
+          event.time.start < time.end &&
+          event.time.end > time.start,
+      )
       .sort(byTime);
   }
 
