@@ -1,0 +1,14 @@
+{
+  "app": "weather",
+  "settings": [
+    {
+      "key": "units",
+      "title": "Temperature Unit",
+      "description": "Celsius or Fahrenheit; Automatic follows the language and region of the display.",
+      "type": "string",
+      "enum": ["auto", "celsius", "fahrenheit"],
+      "enumTitles": ["Automatic", "Celsius", "Fahrenheit"],
+      "default": "auto"
+    }
+  ]
+}

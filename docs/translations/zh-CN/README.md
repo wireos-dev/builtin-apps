@@ -15,6 +15,7 @@
 | [`reminders`](../../../reminders) | 提醒事项：单一列表，用复选框完成；可设置到期日或时间，闹钟响起时显示提示 |
 | [`notes`](../../../notes) | 备忘录：放在嵌套文件夹中，以富文本撰写、以 Markdown 存储，可从工具栏或系统菜单（system menu）设置格式 |
 | [`clock`](../../../clock) | 时钟：世界时钟、闹钟、秒表与倒计时器；WireOS 打开时，提示显示在屏幕上 |
+| [`weather`](../../../weather) | 天气：用户各地点的当前天气、逐时与一周预报，数据来自 [Open-Meteo](https://open-meteo.com)，通过 WireOS 的抓取程序（fetcher）获取 |
 
 ## 构建与测试
 

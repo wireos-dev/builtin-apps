@@ -14,6 +14,7 @@ user's display.
 | [`reminders`](reminders) | One list of reminders, each completed with a check box, optionally due on a day or at a time, with an alert when its alarm goes off |
 | [`notes`](notes) | Notes in nested folders, written as rich text and kept as Markdown, formatted from a toolbar or the system menu |
 | [`clock`](clock) | World clocks, alarms, a stopwatch, and a countdown timer, whose alerts show on the screen while WireOS is open |
+| [`weather`](weather) | The weather now, by the hour, and for a week at the user's places, from [Open-Meteo](https://open-meteo.com), fetched through WireOS's fetcher |
 
 ## Build and test
 

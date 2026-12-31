@@ -15,6 +15,7 @@
 | [`reminders`](../../../reminders) | 提醒事項：單一清單，以核取方塊完成；可設定到期日或時間，鬧鐘響起時顯示提示 |
 | [`notes`](../../../notes) | 備忘錄：放在巢狀資料夾中，以格式化文字（rich text）撰寫、以 Markdown 儲存，可從工具列或系統選單（system menu）設定格式 |
 | [`clock`](../../../clock) | 時鐘：世界時鐘、鬧鐘、碼錶與倒數計時器；WireOS 開啟時，提示顯示在螢幕上 |
+| [`weather`](../../../weather) | 天氣：使用者各地點的目前天氣、逐時與一週預報，資料來自 [Open-Meteo](https://open-meteo.com)，經由 WireOS 的擷取程式（fetcher）取得 |
 
 ## 建置與測試
 

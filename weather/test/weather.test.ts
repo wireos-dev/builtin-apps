@@ -7,6 +7,7 @@ import {
   FORECAST_HOST,
   GEOCODING_HOST,
   REFRESH_MS,
+  RETRY_MS,
   Weather,
   WeatherError,
   describe,
@@ -109,12 +110,16 @@ test("a place's forecast is fetched, kept, failed visibly, and fetched again whe
   time.now += REFRESH_MS;
   expect(weather.stale(home.id)).toBe(true);
   await expect(weather.refresh(home)).rejects.toThrow("offline");
-  // The forecast before stays, beside why the fetch failed.
+  // The forecast before stays, beside why the fetch failed, which is
+  // not tried again by itself at once.
   expect(weather.status(home.id)).toMatchObject({
     kind: "failed",
     error: "offline",
     forecast: { fetchedAt: 1_000 },
   });
+  expect(weather.stale(home.id)).toBe(false);
+  time.now += RETRY_MS;
+  expect(weather.stale(home.id)).toBe(true);
   await weather.refresh(home);
   expect(weather.status(home.id).kind).toBe("ready");
   expect(asked.length).toBe(3);

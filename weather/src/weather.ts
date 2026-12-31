@@ -72,6 +72,8 @@ export type Status =
   | {
       readonly kind: "failed";
       readonly error: string;
+      /** When it failed. */
+      readonly at: number;
       readonly forecast?: Forecast;
     };
 
@@ -100,6 +102,10 @@ export const MAX_PLACES = 16;
  * its free limit of 600 calls a minute and 10,000 a day
  * (https://open-meteo.com/en/terms). */
 export const REFRESH_MS = 15 * 60 * 1000;
+/** How long after a fetch failed it is tried again by itself: picked, so
+ * that a network that comes back is seen soon, and one that stays down
+ * costs a fetch a minute. */
+export const RETRY_MS = 60 * 1000;
 /** The longest name searched for, which the geocoding API takes. */
 export const MAX_QUERY_LENGTH = 100;
 
@@ -477,8 +483,9 @@ export class Weather {
     return true;
   }
 
-  /** Whether the forecast of `id` is missing or older than
-   * `REFRESH_MS`, and no fetch of it is under way. */
+  /** Whether the forecast of `id` is to be fetched: it is missing or
+   * older than `REFRESH_MS`, no fetch of it is under way, and the last
+   * did not fail within `RETRY_MS`. */
   stale(id: string): boolean {
     const status = this.status(id);
     switch (status.kind) {
@@ -489,10 +496,7 @@ export class Weather {
       case "ready":
         return this.now() - status.forecast.fetchedAt >= REFRESH_MS;
       case "failed":
-        return (
-          status.forecast === undefined ||
-          this.now() - status.forecast.fetchedAt >= REFRESH_MS
-        );
+        return this.now() - status.at >= RETRY_MS;
     }
   }
 
@@ -521,6 +525,7 @@ export class Weather {
         this.statuses.set(id, {
           kind: "failed",
           error: message,
+          at: this.now(),
           forecast: before,
         });
         this.changed();
