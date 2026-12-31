@@ -1,0 +1,21 @@
+{
+  "app": "clock",
+  "settings": [
+    {
+      "key": "showSeconds",
+      "title": "Show Seconds",
+      "description": "Whether the world clocks show the seconds.",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "key": "snoozeMinutes",
+      "title": "Snooze Length",
+      "description": "How many minutes a snoozed alarm waits before it goes off again.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 30,
+      "default": 9
+    }
+  ]
+}

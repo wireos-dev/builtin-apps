@@ -9,11 +9,11 @@
 # build and check the whole system.
 
 # The apps in TypeScript: each a directory with a package.json.
-typescript_apps="calculator calendar reminders notes"
+typescript_apps="calculator calendar reminders notes clock"
 
 # What the apps share, which is checked as they are but is no program:
 # they import its modules by their path.
-typescript_libraries="shared clock"
+typescript_libraries="shared"
 
 typescript_packages="$typescript_apps $typescript_libraries"
 

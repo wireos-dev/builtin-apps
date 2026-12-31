@@ -13,6 +13,7 @@ user's display.
 | [`calendar`](calendar) | A calendar: a month of days, a day of hours, and events in the user's time zone |
 | [`reminders`](reminders) | One list of reminders, each completed with a check box, optionally due on a day or at a time, with an alert when its alarm goes off |
 | [`notes`](notes) | Notes in nested folders, written as rich text and kept as Markdown, formatted from a toolbar or the system menu |
+| [`clock`](clock) | World clocks, alarms, a stopwatch, and a countdown timer, whose alerts show on the screen while WireOS is open |
 
 ## Build and test
 
