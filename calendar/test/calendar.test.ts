@@ -713,6 +713,9 @@ test("an agent's change is asked of the user first, over the calendar", async ()
   const tools = calendarTools(calendar, "0.9.0", {
     confirm: questions.ask,
     region: () => app.userRegion,
+    // The app's clock, so that the question's day is of this year
+    // whatever the machine's date is.
+    now,
   });
   const call = (name: string, args: Record<string, unknown>) =>
     tools.handle({
