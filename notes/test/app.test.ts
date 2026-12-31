@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
-import { BENCH_CAPABILITIES, Bench } from "viewwire/testing";
+import { BENCH_CAPABILITIES, Bench, type Drawn } from "viewwire/testing";
 import type { MenuArea, MenuEntry } from "wireos";
 import { PROTOCOL_VERSION } from "wireos/mcp";
 import { Questions } from "../../shared/src/confirm.ts";
 import { NotesApp, SYSTEM_MENU } from "../src/app.tsx";
 import { MemoryFiles } from "../src/files.ts";
+import { ICON_SIZE } from "../src/icons.tsx";
 import { Notes } from "../src/notes.ts";
 import { notesTools } from "../src/tools.ts";
 
@@ -36,6 +37,23 @@ function open(width = 1000) {
     locale: "en-US",
   });
   return { bench, notes, menu };
+}
+
+/** Where the toolbar's checklist button is: around its icon, a ring
+ * drawn as a gradient, which only it is. */
+function checklistRect(bench: Bench): [number, number, number, number] {
+  const ring = bench
+    .draw()
+    .find(
+      (one) =>
+        one.kind === "gradient" &&
+        one.rect?.[2] === ICON_SIZE &&
+        one.cornerRadius === ICON_SIZE / 2,
+    );
+  if (ring?.rect === undefined) {
+    throw new Error("the checklist button is not drawn");
+  }
+  return ring.rect;
 }
 
 function editor(bench: Bench) {
@@ -70,7 +88,8 @@ test("the toolbar and the system menu format the note", () => {
   expect(menu.entries.map((entry) => entry.label)).toEqual(["Note", "Edit"]);
   bench.tapText("New Note");
   bench.tapText("B");
-  bench.tapText("☐");
+  const [x, y, width, height] = checklistRect(bench);
+  bench.tap(x + width / 2, y + height / 2);
   bench.sync();
   const layer = editor(bench).layer;
   expect(bench.fieldCommands()).toEqual([
@@ -153,6 +172,44 @@ test("a checked checklist box is drawn in Notes' yellow", () => {
   expect(blue).toBe(0);
 });
 
+test("the checklist button is a ring with a check in the toolbar's color", () => {
+  const { bench } = open();
+  bench.tapText("New Note");
+  const [x, y, width, height] = checklistRect(bench);
+  const within = (drawn: Drawn) => {
+    const [left, top, w, h] = drawn.rect ?? [0, 0, 0, 0];
+    return (
+      left >= x && top >= y && left + w <= x + width && top + h <= y + height
+    );
+  };
+  const around = (drawn: Drawn) => {
+    const [left, top, w, h] = drawn.rect ?? [0, 0, 0, 0];
+    return left < x && top < y && left + w > x + width && top + h > y + height;
+  };
+  // The ring is a gradient clear in the middle.
+  const ring = bench
+    .draw()
+    .find((one) => one.kind === "gradient" && within(one));
+  expect(ring?.color?.[3]).toBe(0);
+  // The check's two arms, inside the ring, in TEXT of app.tsx, 0x1c1c1e.
+  const arms = bench.draw().filter((one) => one.kind === "fill" && within(one));
+  expect(arms).toHaveLength(2);
+  for (const arm of arms) {
+    expect(arm.color?.[0]).toBeCloseTo(0x1c / 255, 6);
+  }
+  // Held, the button shows the pressed background as the others do:
+  // STEP's of shared/src/stepper.tsx, 0xf2f2f7 and 0xdcdce2.
+  const button = () =>
+    bench
+      .draw()
+      .filter((one) => one.kind === "fill" && around(one))
+      .at(-1)?.color?.[0];
+  expect(button()).toBeCloseTo(0xf2 / 255, 6);
+  bench.pointer("down", x + width / 2, y + height / 2);
+  bench.now += 1000;
+  expect(button()).toBeCloseTo(0xdc / 255, 6);
+});
+
 test("a narrow screen shows one pane at a time", () => {
   const { bench } = open(400);
   expect(bench.texts()).not.toContain("Folders");
@@ -164,11 +221,12 @@ test("a narrow screen shows one pane at a time", () => {
   expect(bench.fields().some((field) => field.kind === "Rich")).toBe(true);
 });
 
-/** Presses the middle of `text` and releases it, the editor losing the
- * focus in between, as the display's control does when the canvas is
- * pressed. */
-function pressTool(bench: Bench, text: string) {
-  const [x, y, width, height] = bench.rectOf(text);
+/** Presses the middle of `text`, or of the checklist button, and
+ * releases it, the editor losing the focus in between, as the display's
+ * control does when the canvas is pressed. */
+function pressTool(bench: Bench, text: string | "checklist") {
+  const [x, y, width, height] =
+    text === "checklist" ? checklistRect(bench) : bench.rectOf(text);
   bench.pointer("down", x + width / 2, y + height / 2);
   bench.blurField();
   bench.pointer("up", x + width / 2, y + height / 2);
@@ -257,7 +315,7 @@ test("a tool pressed while the note is not edited formats it without the focus",
   bench.typeInto(layer, "# Trip\npassport\nshirt");
   bench.blurField();
   pressTool(bench, "B");
-  pressTool(bench, "☐");
+  pressTool(bench, "checklist");
   expect(bench.fieldCommands()).toEqual([
     [layer, "Bold"],
     [layer, "Checklist"],

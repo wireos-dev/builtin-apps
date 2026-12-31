@@ -40,6 +40,7 @@ import {
   regionOf,
 } from "../../shared/src/region.ts";
 import { Tap } from "../../shared/src/tap.ts";
+import { ChecklistButton } from "./icons.tsx";
 import {
   type Folder,
   type NoteSummary,
@@ -163,7 +164,8 @@ const LISTS: readonly [EditCommand, string, string][] = [
   ["bulletedList", "Bulleted List", "•"],
   ["dashedList", "Dashed List", "–"],
   ["numberedList", "Numbered List", "1."],
-  ["checklist", "Checklist", "☐"],
+  // Drawn as an icon: see `icons.tsx`.
+  ["checklist", "Checklist", ""],
   ["outdent", "Outdent", "⇤"],
   ["indent", "Indent", "⇥"],
 ];
@@ -713,21 +715,28 @@ export class NotesApp implements App<Msg> {
     // needs no keyboard, on-screen or not.
     const shown = note !== undefined;
     const row = { width: "fill", height: TOOLBAR_HEIGHT } as const;
-    const tool = ([command, label, short]: [EditCommand, string, string]) => (
-      <Button
-        colors={TOOL}
-        font={
-          command === "bold"
-            ? { weight: 700 }
-            : command === "italic"
-              ? { italic: true }
-              : {}
-        }
-        onTap={{ kind: "command", command }}
-      >
-        {short === "" ? label : short}
-      </Button>
-    );
+    const tool = ([command, label, short]: [EditCommand, string, string]) =>
+      command === "checklist" ? (
+        <ChecklistButton
+          colors={TOOL}
+          onTap={{ kind: "command", command }}
+          height="fill"
+        />
+      ) : (
+        <Button
+          colors={TOOL}
+          font={
+            command === "bold"
+              ? { weight: 700 }
+              : command === "italic"
+                ? { italic: true }
+                : {}
+          }
+          onTap={{ kind: "command", command }}
+        >
+          {short === "" ? label : short}
+        </Button>
+      );
     return (
       <Column
         sizing={FILL}
