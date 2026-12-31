@@ -30,10 +30,37 @@ export const DESTRUCTIVE = {
   text: WHITE,
 };
 
-const TITLE_FONT: Font = { size: 17, weight: 600 };
+// A sheet of the apps', this one and the others they draw over their
+// screen, as an alert of iOS's: its measures, in logical pixels, picked
+// near iOS's and not measured.
+
+/** The widest a sheet is, and its least space from each side of a
+ * narrower screen. */
+export const SHEET_WIDTH = 360;
+export const SHEET_MARGIN = 12;
+/** The dimming of the screen behind a sheet. */
+export const SHEET_SCRIM = rgba(0, 0, 0, 0.3);
+/** A sheet's corners, about those of iOS's alert. */
+export const SHEET_RADIUS = 14;
+/** The space inside a sheet, and between its parts. */
+export const SHEET_PADDING = 16;
+export const SHEET_GAP = 14;
+/** The space between the buttons at a sheet's foot, and between the
+ * lines of its details. */
+export const SHEET_BUTTON_GAP = 8;
+const DETAIL_GAP = 4;
+/** A sheet's title: 17, the body text of iOS's Human Interface
+ * Guidelines, semibold, as an alert's title. */
+export const SHEET_TITLE_FONT: Font = { size: 17, weight: 600 };
 const FIRST_FONT: Font = { size: 15, weight: 600 };
 const DETAIL_FONT: Font = { size: 15 };
 const FILL_WIDTH = { width: "fill", height: "fit" } as const;
+
+/** How wide a sheet is on a screen `width` wide: `widest`, or less on a
+ * narrow screen, with `SHEET_MARGIN` at each side. */
+export function sheetWidth(width: number, widest = SHEET_WIDTH): number {
+  return Math.min(widest, width - 2 * SHEET_MARGIN);
+}
 
 export interface QuestionSheetProps<Msg> {
   readonly question: Question;
@@ -59,23 +86,25 @@ export function QuestionSheet<Msg>(props: QuestionSheetProps<Msg>): View<Msg> {
         })
       }
       sizing={{ width: "fill", height: "fill" }}
-      style={{ backgroundColor: rgba(0, 0, 0, 0.3) }}
+      style={{ backgroundColor: SHEET_SCRIM }}
     >
       <Widget
-        widget={new Tap<Msg>(props.ignore, { padding: Insets.all(16) })}
+        widget={
+          new Tap<Msg>(props.ignore, { padding: Insets.all(SHEET_PADDING) })
+        }
         sizing={{ width: props.width, height: "fit" }}
-        style={{ backgroundColor: WHITE, cornerRadius: 14 }}
+        style={{ backgroundColor: WHITE, cornerRadius: SHEET_RADIUS }}
       >
-        <Column gap={14} sizing={FILL_WIDTH}>
+        <Column gap={SHEET_GAP} sizing={FILL_WIDTH}>
           <Label
-            font={TITLE_FONT}
+            font={SHEET_TITLE_FONT}
             color={TEXT}
             alignment={HorizontalAlignment.CENTER}
             sizing={FILL_WIDTH}
           >
             {question.title}
           </Label>
-          <Column gap={4} sizing={FILL_WIDTH} horizontal="start">
+          <Column gap={DETAIL_GAP} sizing={FILL_WIDTH} horizontal="start">
             {question.details.map((line, index) => (
               <Label
                 font={index === 0 ? FIRST_FONT : DETAIL_FONT}
@@ -86,7 +115,7 @@ export function QuestionSheet<Msg>(props: QuestionSheetProps<Msg>): View<Msg> {
               </Label>
             ))}
           </Column>
-          <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
+          <Row gap={SHEET_BUTTON_GAP} vertical="center" sizing={FILL_WIDTH}>
             <Button
               colors={STEP}
               onTap={props.onAnswer(false)}

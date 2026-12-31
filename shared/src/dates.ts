@@ -18,7 +18,10 @@ export interface CivilTime {
   readonly minute: number;
 }
 
-const DAY_MS = 86_400_000;
+/** The minutes of a day, and its milliseconds, in UTC, which has no
+ * leap seconds in JavaScript's time. */
+export const MINUTES_PER_DAY = 24 * 60;
+const DAY_MS = MINUTES_PER_DAY * 60_000;
 
 /** The date `text` names, if it is a real day as `YYYY-MM-DD`. */
 export function parseDate(text: string): CivilDate | undefined {
@@ -124,10 +127,15 @@ function formatIn(zone: string): Intl.DateTimeFormat {
   return format;
 }
 
+/** The longest time zone's name that is looked up: picked at twice the
+ * longest name in the IANA time zone database, 32 characters, so that a
+ * long string is refused before the runtime parses it. */
+const MAX_TIME_ZONE_LENGTH = 64;
+
 /** Whether `zone` is a time zone the runtime knows, as
  * `Asia/Taipei` or `UTC`. */
 export function isTimeZone(zone: string): boolean {
-  if (zone === "" || zone.length > 64) {
+  if (zone === "" || zone.length > MAX_TIME_ZONE_LENGTH) {
     return false;
   }
   try {

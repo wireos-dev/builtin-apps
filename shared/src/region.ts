@@ -92,12 +92,15 @@ export function formatDay(
   region: Region,
   options: Intl.DateTimeFormatOptions,
 ): string {
+  // At noon in UTC, which it is formatted in: any hour of the day would
+  // do.
   const instant = Date.UTC(date.year, date.month - 1, date.day, 12);
   return format(region.locale, options).format(instant);
 }
 
 /** `time` as the user's clock shows it. */
 export function formatTime(time: CivilTime, region: Region): string {
+  // Any day does: only the hour and the minute are shown.
   const instant = Date.UTC(2000, 0, 1, time.hour, time.minute);
   return format(region.locale, {
     hour: "numeric",

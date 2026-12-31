@@ -3,7 +3,9 @@
 // the same JSON in text, where every quote and backslash is escaped
 // once more. No viewwire and no wireos here.
 
-/** The most characters of an item's notes a result shows. */
+/** The most characters of an item's notes a result shows: picked, a few
+ * paragraphs, so that a list of items keeps room for many of them in
+ * `RESULT_BUDGET`. */
 export const SHOWN_NOTES = 2000;
 
 /** The most bytes of JSON a list of items takes in a result: with its

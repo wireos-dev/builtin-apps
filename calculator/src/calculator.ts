@@ -21,20 +21,33 @@ import {
 } from "viewwire";
 import { Engine, type Key, type Operator } from "./engine.ts";
 
+// The measures here are in logical pixels, picked to look like a pocket
+// calculator and iOS's Calculator, whose round keys these are; nothing
+// was measured for them.
+
+/** The space around the screen and the keys, inside the body. */
 const PADDING = 20;
 const BODY_CORNER_RADIUS = 28;
 const SCREEN_CORNER_RADIUS = 14;
+/** A key's side: larger than Apple's least tap target of 44 points, near
+ * iOS's Calculator's keys on a phone. */
 const KEY_SIZE = 72;
 const KEY_GAP = 12;
 const SCREEN_HEIGHT = 100;
+/** The space between the screen and the keys. */
 const SCREEN_GAP = 16;
+/** The space between the readout and the screen's sides. */
 const SCREEN_INSET = 16;
-export const GRID_WIDTH = KEY_SIZE * 4 + KEY_GAP * 3;
-const GRID_HEIGHT = KEY_SIZE * 5 + KEY_GAP * 4;
+/** The keys' grid: % ÷ × − + in the last column, and the digits. */
+const COLUMNS = 4;
+const ROWS = 5;
+export const GRID_WIDTH = KEY_SIZE * COLUMNS + KEY_GAP * (COLUMNS - 1);
+const GRID_HEIGHT = KEY_SIZE * ROWS + KEY_GAP * (ROWS - 1);
 const KEY_FONT_SIZE = 28;
 export const DISPLAY_FONT_SIZE = 56;
 /** Width of a digit as a fraction of the font size. The display's font is
- * unknown, so this is a generous estimate used to shrink long numbers. */
+ * unknown, so this is a generous estimate used to shrink long numbers:
+ * picked above the 0.556 em of Helvetica's and Arial's digits. */
 export const DIGIT_WIDTH = 0.62;
 const DISPLAY_COLOR = 0xf5f7fa;
 /** What is left of the screen's width for the readout. */
@@ -180,7 +193,7 @@ export class Calculator implements App<Key> {
         ),
       ),
     );
-    const grid: View<Key> = element(new Grid(5, 4, KEY_GAP), {
+    const grid: View<Key> = element(new Grid(ROWS, COLUMNS, KEY_GAP), {
       sizing: Sizing.fixed(GRID_WIDTH, GRID_HEIGHT),
       children: keys,
     });

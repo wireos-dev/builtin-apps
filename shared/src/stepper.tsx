@@ -11,6 +11,12 @@ export const STEP = {
 };
 
 const VALUE_FONT: Font = { size: 15 };
+/** The space between the arrows and the value, in logical pixels:
+ * picked. */
+const GAP = 6;
+/** How wide the value is when the caller does not say: room for a short
+ * date of `VALUE_FONT`, "Mon, Dec 31", picked. */
+const VALUE_WIDTH = 120;
 
 export interface StepperProps<Msg> {
   /** The value as it is shown. */
@@ -25,7 +31,7 @@ export interface StepperProps<Msg> {
 export function Stepper<Msg>(props: StepperProps<Msg>): View<Msg> {
   const { Button, Label, Row } = views<Msg>();
   return (
-    <Row gap={6} vertical="center">
+    <Row gap={GAP} vertical="center">
       <Button colors={STEP} onTap={props.onPrevious}>
         ‹
       </Button>
@@ -33,7 +39,7 @@ export function Stepper<Msg>(props: StepperProps<Msg>): View<Msg> {
         font={VALUE_FONT}
         alignment={HorizontalAlignment.CENTER}
         color={hex(0x1c1c1e)}
-        sizing={{ width: props.width ?? 120, height: "fit" }}
+        sizing={{ width: props.width ?? VALUE_WIDTH, height: "fit" }}
       >
         {props.text}
       </Label>
