@@ -27,7 +27,9 @@ class FakeMenu implements MenuArea {
   }
 }
 
-function open(width = 1000) {
+/** Notes on a screen `width` wide: by default a desktop's, whose editor
+ * has room for the whole toolbar beside the folders and the list. */
+function open(width = 1200) {
   const notes = new Notes(new MemoryFiles());
   const menu = new FakeMenu();
   const bench = new Bench(new NotesApp(notes, { menu }), width, 700);
@@ -410,4 +412,114 @@ test("an agent's change is asked of the user first, over the notes", async () =>
   expect(bench.texts()).not.toContain("Delete this note?");
   expect(notes.getNote(id)).toBeUndefined();
   expect(bench.texts()).toContain("No Notes");
+});
+
+/** Whether every text drawn, and every button's fill, is within the
+ * screen's `width`. */
+function fitsWidth(bench: Bench, width: number): boolean {
+  return bench
+    .draw()
+    .every(({ rect: [x, , w] = [0, 0, 0, 0] }) => x >= 0 && x + w <= width);
+}
+
+/** The height of the button under the middle of `text`. */
+function buttonHeight(bench: Bench, text: string): number | undefined {
+  const [x, y, width, height] = bench.rectOf(text);
+  const [cx, cy] = [x + width / 2, y + height / 2];
+  return bench
+    .draw()
+    .filter(
+      ({ kind, cornerRadius, rect: [left, top, w, h] = [0, 0, 0, 0] }) =>
+        kind === "fill" &&
+        (cornerRadius ?? 0) > 0 &&
+        cx >= left &&
+        cx <= left + w &&
+        cy >= top &&
+        cy <= top + h,
+    )
+    .at(-1)?.rect?.[3];
+}
+
+for (const width of [390, 320]) {
+  test(`on a phone ${width} wide every command fits, behind Aa`, () => {
+    const { bench } = open(width);
+    bench.tapText("New Note");
+    // One row: the back button, Aa, the checklist, and Delete.
+    expect(bench.texts()).toContain("Aa");
+    expect(bench.texts()).toContain("Delete");
+    expect(bench.texts()).not.toContain("Title");
+    expect(bench.texts()).not.toContain("B");
+    checklistRect(bench);
+    expect(fitsWidth(bench, width)).toBe(true);
+    // TOUCH_TOOLBAR_HEIGHT of app.tsx: 44, the least touch target of
+    // Apple's Human Interface Guidelines.
+    expect(buttonHeight(bench, "Aa")).toBe(44);
+    expect(buttonHeight(bench, "Delete")).toBe(44);
+
+    bench.tapText("Aa");
+    const panel = [
+      "Title",
+      "Heading",
+      "Subheading",
+      "Body",
+      "Monospaced",
+      "B",
+      "I",
+      "U",
+      "S",
+      "•",
+      "–",
+      "1.",
+      "⇤",
+      "⇥",
+    ];
+    for (const text of panel) {
+      expect(bench.texts()).toContain(text);
+      expect(buttonHeight(bench, text)).toBe(44);
+    }
+    expect(fitsWidth(bench, width)).toBe(true);
+    bench.tapText("Subheading");
+    bench.tapText("⇥");
+    const [x, y, w, h] = checklistRect(bench);
+    bench.tap(x + w / 2, y + h / 2);
+    bench.sync();
+    const layer = editor(bench).layer;
+    expect(bench.fieldCommands()).toEqual([
+      [layer, "Subheading"],
+      [layer, "Indent"],
+      [layer, "Checklist"],
+    ]);
+    // Aa again puts the panel away.
+    bench.tapText("Aa");
+    expect(bench.texts()).not.toContain("Title");
+  });
+}
+
+test("an editor too narrow beside the lists has the phone's toolbar, of the usual height", () => {
+  const { bench } = open(1000);
+  bench.tapText("New Note");
+  expect(bench.texts()).toContain("Aa");
+  expect(bench.texts()).not.toContain("Title");
+  // TOOLBAR_HEIGHT of app.tsx: no touch target off a phone.
+  expect(buttonHeight(bench, "Aa")).toBe(30);
+  bench.tapText("Aa");
+  expect(buttonHeight(bench, "Title")).toBe(30);
+});
+
+test("Aa puts the keyboard away, and the panel's tools leave it away", () => {
+  const { bench, notes } = open(390);
+  const [folder] = notes.folders();
+  notes.createNote(folder?.id ?? "", "# Trip\npassport");
+  bench.sync();
+  bench.tapText("Trip");
+  const layer = editor(bench).layer;
+  bench.typeInto(layer, "# Trip\npassport\nshirt");
+  pressTool(bench, "Aa");
+  pressTool(bench, "B");
+  pressTool(bench, "Heading");
+  expect(bench.fieldCommands()).toEqual([
+    [layer, "Bold"],
+    [layer, "Heading"],
+  ]);
+  expect(bench.display.keyboardFocus).not.toBe(layer);
 });

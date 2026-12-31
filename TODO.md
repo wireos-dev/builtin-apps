@@ -13,9 +13,10 @@ Planned work on the built-in apps, by app. Each item is marked `[ ]` or
 
 - [ ] Move a note to another folder, and a folder into another, by
   dragging it (P2)
-- [ ] Fit the toolbar to a narrow editor: where the panes leave it too
+- [x] Fit the toolbar to a narrow editor: where the panes leave it too
   little width, its last buttons, such as Checklist, Indent, Undo, and
-  Redo, are cut off (P2)
+  Redo, are cut off. Done with the toolbar of a phone, Aa and a panel
+  of formats (P2)
 - [ ] A line break within a list item, Shift-Return in Apple Notes,
   which the Markdown of a note cannot hold yet (P3)
 - [ ] Links, tables, attachments, and dividers, as in Apple Notes, each

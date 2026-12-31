@@ -5,6 +5,7 @@
 
 import {
   type App,
+  Cell,
   type Capabilities,
   type Commands,
   type EditCommand,
@@ -40,6 +41,7 @@ import {
   regionOf,
 } from "../../shared/src/region.ts";
 import { Tap } from "../../shared/src/tap.ts";
+import { PHONE_WIDTH, buttonPadding } from "../../shared/src/touch.ts";
 import { ChecklistButton } from "./icons.tsx";
 import {
   type Folder,
@@ -65,6 +67,7 @@ export type Msg =
   | { readonly kind: "editing"; readonly on: boolean }
   | { readonly kind: "pressed"; readonly toolbar: boolean }
   | { readonly kind: "command"; readonly command: EditCommand }
+  | { readonly kind: "formatPanel" }
   | { readonly kind: "search"; readonly text: string }
   | { readonly kind: "picked"; readonly id: string }
   | { readonly kind: "back" }
@@ -81,8 +84,18 @@ interface FolderSheet {
   readonly error: string | undefined;
 }
 
-const { Button, Column, Label, Row, Scroll, Stack, TextField, Toggle, Widget } =
-  views<Msg>();
+const {
+  Button,
+  Column,
+  Grid,
+  Label,
+  Row,
+  Scroll,
+  Stack,
+  TextField,
+  Toggle,
+  Widget,
+} = views<Msg>();
 
 const WHITE = hex(0xffffff);
 const TEXT = hex(0x1c1c1e);
@@ -96,6 +109,8 @@ const FIELD = hex(0xeeeef2);
 const TOOL = { ...STEP, text: TEXT };
 const ACTION = { ...STEP, text: ACCENT };
 const DANGER = { ...STEP, text: RED };
+/** The Aa button while the panel of formats it opens is shown. */
+const OPEN_TOOL = { ...STEP, background: SELECTED, text: TEXT };
 const TOGGLE = { off: hex(0xe5e5ea), on: hex(0x34c759), knob: WHITE };
 
 const HEADING_FONT: Font = { size: 20, weight: 700 };
@@ -112,9 +127,11 @@ const LIST_WIDTH = 260;
 /** Narrower than this, one pane is shown at a time: the two lists and an
  * editor of 240 at the least. */
 export const NARROW = 720;
-/** The space around each pane's contents, and between them. */
+/** The space around each pane's contents, and between them; and the
+ * line between two panes. */
 const PANE_PADDING = 12;
 const PANE_GAP = 8;
+const PANE_SEPARATOR = 1;
 /** The space between two rows of a list, and between buttons side by
  * side, and between the tools of the toolbar. */
 const ROW_GAP = 2;
@@ -144,6 +161,20 @@ const SHEET_FIELD_FONT: Font = { size: 17 };
 /** How tall a row of the toolbar is: as tall as a button, picked so
  * that the two rows line up whatever each holds. */
 const TOOLBAR_HEIGHT = 30;
+/** How tall a row of the toolbar is on a phone: 44, the least touch
+ * target of Apple's Human Interface Guidelines, as `TOUCH_PADDING` of
+ * shared/src/touch.ts makes a button. */
+const TOUCH_TOOLBAR_HEIGHT = 44;
+/** How wide the two rows of the whole toolbar are, without the back
+ * button of a narrow screen: the first, of the blocks, undo, and redo,
+ * 479; the second, of the styles and the lists, with Delete, 552. And
+ * how wide the back button is with the space after it, 107. Measured in
+ * Chromium with Noto Sans, which the system ships, and rounded up; a
+ * display whose font is wider shows the phone's toolbar a little
+ * sooner. */
+const TOOLBAR_FIRST_ROW = 480;
+const TOOLBAR_SECOND_ROW = 555;
+const BACK_BUTTON = 110;
 
 /** The editing commands, as the toolbar shows them; the system menu
  * shows undo and redo. */
@@ -174,6 +205,19 @@ const EDIT: readonly [EditCommand, string, string][] = [
   ["redo", "Redo", "↷"],
 ];
 const COMMANDS = [...FORMAT, ...STYLE, ...LISTS, ...EDIT];
+/** The blocks in the panel of formats, each in a font like the one it
+ * gives, as Apple Notes shows them, and how many go in its first row:
+ * on the narrowest phone, 320 wide, five do not fit side by side. */
+const BLOCK_FONTS: Readonly<Partial<Record<EditCommand, Font>>> = {
+  title: { size: 18, weight: 700 },
+  heading: { weight: 700 },
+  subheading: { weight: 600 },
+  monospaced: { family: "monospace" },
+};
+const FIRST_BLOCKS = 3;
+/** The lists in the panel of formats: the checklist has a button of its
+ * own beside Aa, as in Apple Notes. */
+const PANEL_LISTS = LISTS.filter(([command]) => command !== "checklist");
 
 const items = (commands: readonly [EditCommand, string, string][]) =>
   commands.map(([id, label]) => ({ id, label }));
@@ -220,6 +264,8 @@ export class NotesApp implements App<Msg> {
   private collapsed = new Set<string>();
   private query = "";
   private sheet: FolderSheet | undefined;
+  /** Whether the panel of formats of a narrow editor is shown. */
+  private formatPanel = false;
   /** Which pane a narrow screen shows. */
   private pane: "folders" | "notes" | "editor" = "notes";
   /** Whether the editor has the keyboard focus. */
@@ -355,6 +401,13 @@ export class NotesApp implements App<Msg> {
           commands.editField(this.editor, message.command);
         }
         break;
+      case "formatPanel":
+        // Opening the panel puts the keyboard away, as Apple Notes'
+        // panel takes the on-screen keyboard's place: its tools format
+        // the note without giving the editor the focus back.
+        this.formatPanel = !this.formatPanel;
+        this.focusBack = false;
+        break;
       case "search":
         this.query = message.text;
         break;
@@ -482,7 +535,11 @@ export class NotesApp implements App<Msg> {
         sizing={FILL}
       >
         <Stack sizing={FILL} style={{ backgroundColor: WHITE }}>
-          <Row sizing={FILL} gap={1} style={{ backgroundColor: SEPARATOR }}>
+          <Row
+            sizing={FILL}
+            gap={PANE_SEPARATOR}
+            style={{ backgroundColor: SEPARATOR }}
+          >
             {panes}
           </Row>
           {this.sheet !== undefined && this.folderSheet(this.sheet)}
@@ -708,35 +765,23 @@ export class NotesApp implements App<Msg> {
     );
   }
 
+  /** Whether the whole toolbar fits the editor of a screen this wide,
+   * or the editor shows the toolbar of a phone. */
+  private wholeToolbar(narrow: boolean): boolean {
+    const pane = narrow
+      ? this.width
+      : this.width - FOLDERS_WIDTH - LIST_WIDTH - 2 * PANE_SEPARATOR;
+    const back = narrow ? BACK_BUTTON : 0;
+    const needed = Math.max(back + TOOLBAR_FIRST_ROW, TOOLBAR_SECOND_ROW);
+    return pane - 2 * PANE_PADDING >= needed;
+  }
+
   private editorPane(narrow: boolean): View<Msg> {
     const note =
       this.noteId === undefined ? undefined : this.notes.getNote(this.noteId);
-    // The toolbar shows whenever a note is, edited or not: formatting
-    // needs no keyboard, on-screen or not.
-    const shown = note !== undefined;
-    const row = { width: "fill", height: TOOLBAR_HEIGHT } as const;
-    const tool = ([command, label, short]: [EditCommand, string, string]) =>
-      command === "checklist" ? (
-        <ChecklistButton
-          colors={TOOL}
-          onTap={{ kind: "command", command }}
-          height="fill"
-        />
-      ) : (
-        <Button
-          colors={TOOL}
-          font={
-            command === "bold"
-              ? { weight: 700 }
-              : command === "italic"
-                ? { italic: true }
-                : {}
-          }
-          onTap={{ kind: "command", command }}
-        >
-          {short === "" ? label : short}
-        </Button>
-      );
+    const toolbar = this.wholeToolbar(narrow)
+      ? this.wholeToolbarRows(narrow, note !== undefined)
+      : this.phoneToolbar(narrow, note !== undefined);
     return (
       <Column
         sizing={FILL}
@@ -744,36 +789,7 @@ export class NotesApp implements App<Msg> {
         padding={Insets.all(PANE_PADDING)}
         style={{ backgroundColor: WHITE }}
       >
-        <Row gap={BUTTON_GAP} vertical="center" sizing={row}>
-          {narrow && (
-            <Button colors={ACTION} onTap={{ kind: "back" }}>
-              ‹ Notes
-            </Button>
-          )}
-          <Widget
-            widget={new Presses<Msg>({ kind: "pressed", toolbar: true })}
-            sizing={FILL}
-          >
-            <Row gap={TOOL_GAP} vertical="center" sizing={FILL}>
-              {shown && [...FORMAT, ...EDIT].map(tool)}
-            </Row>
-          </Widget>
-        </Row>
-        <Row gap={TOOL_GAP} vertical="center" sizing={row}>
-          <Widget
-            widget={new Presses<Msg>({ kind: "pressed", toolbar: true })}
-            sizing={FILL}
-          >
-            <Row gap={TOOL_GAP} vertical="center" sizing={FILL}>
-              {shown && [...STYLE, ...LISTS].map(tool)}
-            </Row>
-          </Widget>
-          {note !== undefined && (
-            <Button colors={DANGER} onTap={{ kind: "deleteNote" }}>
-              Delete
-            </Button>
-          )}
-        </Row>
+        {toolbar}
         {note === undefined ? (
           <Label font={ROW_FONT} color={SECONDARY}>
             No Note
@@ -794,6 +810,174 @@ export class NotesApp implements App<Msg> {
         )}
       </Column>
     );
+  }
+
+  /** A button of the toolbar that gives `command`: of the row's
+   * `height`, with `padding` and `font`, or the button's own if left out,
+   * and filling `cell` of a grid if it is given. */
+  private tool(
+    [command, label, short]: readonly [EditCommand, string, string],
+    options: {
+      readonly padding?: Insets;
+      readonly height: number | "fill";
+      readonly font?: Font;
+      readonly cell?: Cell;
+    },
+  ): View<Msg> {
+    const onTap: Msg = { kind: "command", command };
+    if (command === "checklist") {
+      return (
+        <ChecklistButton colors={TOOL} onTap={onTap} height={options.height} />
+      );
+    }
+    const font =
+      options.font ??
+      (command === "bold"
+        ? { weight: 700 }
+        : command === "italic"
+          ? { italic: true }
+          : {});
+    return (
+      <Button
+        colors={TOOL}
+        font={font}
+        padding={options.padding}
+        onTap={onTap}
+        sizing={
+          options.cell === undefined
+            ? undefined
+            : { width: "fill", height: "fill" }
+        }
+        cell={options.cell}
+      >
+        {short === "" ? label : short}
+      </Button>
+    );
+  }
+
+  /** The whole toolbar, in two rows: the blocks, undo, and redo; and the
+   * styles, the lists, and Delete. It shows whenever a note is, edited
+   * or not: formatting needs no keyboard, on-screen or not. */
+  private wholeToolbarRows(narrow: boolean, shown: boolean): View<Msg>[] {
+    const row = { width: "fill", height: TOOLBAR_HEIGHT } as const;
+    const tool = (entry: readonly [EditCommand, string, string]) =>
+      this.tool(entry, { height: "fill" });
+    return [
+      <Row gap={BUTTON_GAP} vertical="center" sizing={row}>
+        {narrow && (
+          <Button colors={ACTION} onTap={{ kind: "back" }}>
+            ‹ Notes
+          </Button>
+        )}
+        <Widget
+          widget={new Presses<Msg>({ kind: "pressed", toolbar: true })}
+          sizing={FILL}
+        >
+          <Row gap={TOOL_GAP} vertical="center" sizing={FILL}>
+            {shown && [...FORMAT, ...EDIT].map(tool)}
+          </Row>
+        </Widget>
+      </Row>,
+      <Row gap={TOOL_GAP} vertical="center" sizing={row}>
+        <Widget
+          widget={new Presses<Msg>({ kind: "pressed", toolbar: true })}
+          sizing={FILL}
+        >
+          <Row gap={TOOL_GAP} vertical="center" sizing={FILL}>
+            {shown && [...STYLE, ...LISTS].map(tool)}
+          </Row>
+        </Widget>
+        {shown && (
+          <Button colors={DANGER} onTap={{ kind: "deleteNote" }}>
+            Delete
+          </Button>
+        )}
+      </Row>,
+    ];
+  }
+
+  /**
+   * The toolbar of an editor too narrow for the whole one, as on a
+   * phone, after Apple Notes' on an iPhone: one row of the back button,
+   * Aa, the checklist, and Delete, and under it, while Aa is on, the
+   * panel of formats: the blocks, the styles, and the lists with indent
+   * and outdent, each row of buttons of equal width. Undo and redo are
+   * in the system menu. On a phone every button is a touch target.
+   */
+  private phoneToolbar(narrow: boolean, shown: boolean): View<Msg>[] {
+    const padding = buttonPadding(this.width);
+    const height =
+      this.width < PHONE_WIDTH ? TOUCH_TOOLBAR_HEIGHT : TOOLBAR_HEIGHT;
+    const row = { width: "fill", height } as const;
+    const top = (
+      <Row gap={BUTTON_GAP} vertical="center" sizing={row}>
+        {narrow && (
+          <Button colors={ACTION} padding={padding} onTap={{ kind: "back" }}>
+            ‹ Notes
+          </Button>
+        )}
+        <Widget
+          widget={new Presses<Msg>({ kind: "pressed", toolbar: true })}
+          sizing={FILL}
+        >
+          <Row gap={BUTTON_GAP} vertical="center" sizing={FILL}>
+            {shown && [
+              <Button
+                colors={this.formatPanel ? OPEN_TOOL : TOOL}
+                padding={padding}
+                onTap={{ kind: "formatPanel" }}
+              >
+                Aa
+              </Button>,
+              this.tool(["checklist", "Checklist", ""], { height: "fill" }),
+            ]}
+          </Row>
+        </Widget>
+        {shown && (
+          <Button
+            colors={DANGER}
+            padding={padding}
+            onTap={{ kind: "deleteNote" }}
+          >
+            Delete
+          </Button>
+        )}
+      </Row>
+    );
+    if (!(shown && this.formatPanel)) {
+      return [top];
+    }
+    // The blocks by their whole names, which fit three or two to a row;
+    // the styles and the lists as in the whole toolbar.
+    const grid = (
+      entries: readonly (readonly [EditCommand, string, string])[],
+      named = false,
+    ) => (
+      <Grid rows={1} columns={entries.length} gap={TOOL_GAP} sizing={row}>
+        {entries.map(([command, label, short], column) =>
+          this.tool([command, label, named ? label : short], {
+            height: "fill",
+            padding: Insets.ZERO,
+            font: BLOCK_FONTS[command],
+            cell: Cell.at(0, column),
+          }),
+        )}
+      </Grid>
+    );
+    return [
+      top,
+      <Widget
+        widget={new Presses<Msg>({ kind: "pressed", toolbar: true })}
+        sizing={FILL_WIDTH}
+      >
+        <Column gap={TOOL_GAP} sizing={FILL_WIDTH}>
+          {grid(FORMAT.slice(0, FIRST_BLOCKS), true)}
+          {grid(FORMAT.slice(FIRST_BLOCKS), true)}
+          {grid(STYLE)}
+          {grid(PANEL_LISTS)}
+        </Column>
+      </Widget>,
+    ];
   }
 
   private folderSheet(sheet: FolderSheet): View<Msg> {
