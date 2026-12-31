@@ -13,7 +13,7 @@ typescript_apps="calculator calendar reminders notes clock"
 
 # What the apps share, which is checked as they are but is no program:
 # they import its modules by their path.
-typescript_libraries="shared"
+typescript_libraries="shared weather"
 
 typescript_packages="$typescript_apps $typescript_libraries"
 
