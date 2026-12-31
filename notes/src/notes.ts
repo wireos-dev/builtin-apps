@@ -409,11 +409,34 @@ export function plainLine(line: string): string {
   return text.trim();
 }
 
+/** A fence of a code block: three backticks or more, as CommonMark's,
+ * and, on the line that opens the block, an info string after them. */
+const FENCE = /^(`{3,})([^`]*)$/;
+
+/** The lines of `markdown` without the fences of its code blocks. A
+ * block is closed by a fence at least as long as the one that opened
+ * it, with nothing after it, so a line of fewer backticks in it, which
+ * the display writes with a longer fence around it, is its text. */
+function withoutFences(markdown: string): string[] {
+  const lines: string[] = [];
+  let open = 0;
+  for (const line of markdown.split("\n")) {
+    const fence = FENCE.exec(line);
+    const length = fence?.[1]?.length ?? 0;
+    if (open === 0 && fence !== null) {
+      open = length;
+    } else if (open > 0 && length >= open && fence?.[2]?.trim() === "") {
+      open = 0;
+    } else {
+      lines.push(line);
+    }
+  }
+  return lines;
+}
+
 /** The first line of text of `markdown` and the one after it. */
 export function headline(markdown: string): [title: string, preview: string] {
-  const lines = markdown
-    .split("\n")
-    .filter((line) => line !== "```")
+  const lines = withoutFences(markdown)
     .map(plainLine)
     .filter((line) => line !== "");
   return [lines[0] ?? "", lines[1] ?? ""];

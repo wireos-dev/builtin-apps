@@ -108,3 +108,14 @@ test("titles and previews are the text of the first lines", () => {
   ]);
   expect(headline("")).toEqual(["", ""]);
 });
+
+test("no fence of a code block is a title or a preview, however long", () => {
+  // A longer fence, as the display writes around a line of backticks,
+  // and an info string after the opening fence.
+  expect(headline("````\n```\n````\nNext")).toEqual(["```", "Next"]);
+  expect(headline("```ts\nlet x\n```\nNext")).toEqual(["let x", "Next"]);
+  expect(headline("`````\n\n`````\n# Trip\npassport")).toEqual([
+    "Trip",
+    "passport",
+  ]);
+});
