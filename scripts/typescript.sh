@@ -18,7 +18,7 @@ typescript_libraries="shared weather"
 typescript_packages="$typescript_apps $typescript_libraries"
 
 # The apps that use WireOS's package, for the system channel.
-wireos_apps="notes calendar reminders clock"
+wireos_apps="notes calendar reminders clock weather"
 
 # Makes ViewWire's library ready and links every package to it. With
 # --testing, what the tests need of it is built too.
