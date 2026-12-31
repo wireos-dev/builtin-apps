@@ -5,9 +5,9 @@ Planned work on the built-in apps, by app. Each item is marked `[ ]` or
 
 ## All apps
 
-- [ ] Keep the data of Notes, Calendar, and Reminders in storage of the
-  user's own, once users log in, instead of in memory, where it is lost
-  when the app stops (P1)
+- [ ] Keep the data of Notes, Calendar, Reminders, Clock, and Weather
+  in storage of the user's own, once users log in, instead of in
+  memory, where it is lost when the app stops (P1)
 
 ## Notes
 
@@ -37,3 +37,21 @@ Planned work on the built-in apps, by app. Each item is marked `[ ]` or
 ## Reminders
 
 - [ ] More lists than one, as Notes has folders (P3)
+
+## Clock
+
+- [ ] Let an alarm and the timer go off in a session with no display,
+  once sessions outlive the connection, and show them when the user
+  comes back (P1)
+- [ ] Sound for an alarm and a timer, once ViewWire's display plays
+  sound (P2)
+- [ ] Alarms on chosen days of the week, not only once or every day (P2)
+- [ ] Several timers at once, each with its label (P3)
+- [ ] Pick an alarm's time and the timer's length with a wheel, as iOS
+  does, rather than steppers (P3)
+
+## Weather
+
+- [ ] Start at the user's place, once WireOS knows where the user is (P2)
+- [ ] Reorder places by dragging (P3)
+- [ ] A radar picture of the place, through the fetcher (P3)
