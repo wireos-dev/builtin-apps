@@ -25,6 +25,11 @@ import { type Region, formatTime, regionOf } from "../../shared/src/region.ts";
 import { STEP, Stepper } from "../../shared/src/stepper.tsx";
 import { Tap } from "../../shared/src/tap.ts";
 import {
+  ARROW_TOUCH_PADDING,
+  PHONE_WIDTH,
+  buttonPadding,
+} from "../../shared/src/touch.ts";
+import {
   type Alarm,
   type Clock,
   ClockError,
@@ -111,7 +116,8 @@ const MAX_ALERTS = 3;
 const ALARM_STEP_MINUTES = 5;
 const TIMER_STEPS = { hour: 3_600_000, minute: 60_000, second: 15_000 };
 /** The timers a tap starts: common lengths, in minutes, picked; shown
- * in two rows of three, which fit a phone. */
+ * in one row where the steppers fit side by side, and in two rows of
+ * three, which fit a phone, where they do not. */
 const TIMER_PRESETS = [1, 3, 5, 10, 15, 30];
 /** The narrowest screen on which the timer's three steppers fit side by
  * side: each is two buttons of about 36 and a value of 80, with gaps,
@@ -124,12 +130,18 @@ const SIDE_BY_SIDE_WIDTH = 540;
 export const RING_NOTICE =
   "Alarms and timers show an alert on this screen, without sound, and only while WireOS is open here.";
 
-const TABS: readonly { tab: Tab; title: string }[] = [
-  { tab: "world", title: "World Clock" },
-  { tab: "alarms", title: "Alarms" },
-  { tab: "stopwatch", title: "Stopwatch" },
-  { tab: "timer", title: "Timer" },
+/** Each tab's title, and the shorter one a phone shows. */
+const TABS: readonly { tab: Tab; title: string; short: string }[] = [
+  { tab: "world", title: "World Clock", short: "World" },
+  { tab: "alarms", title: "Alarms", short: "Alarms" },
+  { tab: "stopwatch", title: "Stopwatch", short: "Stopwatch" },
+  { tab: "timer", title: "Timer", short: "Timer" },
 ];
+/** The tabs' padding on a phone: their short titles are about 220 wide
+ * together on the web display, and with 12 at each side and the gaps
+ * they fit the narrowest iPhone held upright, 375 wide less the
+ * margins; 12 above and below makes them 44 high, as TOUCH_PADDING. */
+const PHONE_TAB_PADDING = Insets.symmetric(12, 12);
 
 /** An alarm as the sheet changes it: a new one has no ID. */
 interface Draft {
@@ -203,6 +215,15 @@ export class ClockApp implements App<Msg> {
 
   viewportChanged(viewport: ViewportSize): void {
     this.width = viewport[0];
+  }
+
+  /** The padding of the buttons: larger on a phone, for a finger. */
+  private get padding(): Insets | undefined {
+    return buttonPadding(this.width);
+  }
+
+  private get arrowPadding(): Insets | undefined {
+    return this.width < PHONE_WIDTH ? ARROW_TOUCH_PADDING : undefined;
   }
 
   tickInterval(): number {
@@ -417,6 +438,7 @@ export class ClockApp implements App<Msg> {
   }
 
   view(): View<Msg> {
+    const phone = this.width < PHONE_WIDTH;
     return (
       <Stack sizing={FILL} style={{ backgroundColor: WHITE }}>
         <Column sizing={FILL} gap={12} padding={Insets.all(16)}>
@@ -424,12 +446,13 @@ export class ClockApp implements App<Msg> {
             Clock
           </Label>
           <Row gap={6} sizing={FILL_WIDTH}>
-            {TABS.map(({ tab, title }) => (
+            {TABS.map(({ tab, title, short }) => (
               <Button
+                padding={phone ? PHONE_TAB_PADDING : undefined}
                 colors={tab === this.tab ? SELECTED : STEP}
                 onTap={{ kind: "tab", tab }}
               >
-                {title}
+                {phone ? short : title}
               </Button>
             ))}
           </Row>
@@ -497,11 +520,19 @@ export class ClockApp implements App<Msg> {
           </Label>
         </Column>
         {ring.kind === "alarm" && (
-          <Button colors={STEP} onTap={{ kind: "snooze", key: alert.key }}>
+          <Button
+            padding={this.padding}
+            colors={STEP}
+            onTap={{ kind: "snooze", key: alert.key }}
+          >
             Snooze
           </Button>
         )}
-        <Button colors={STEP} onTap={{ kind: "stopRing", key: alert.key }}>
+        <Button
+          padding={this.padding}
+          colors={STEP}
+          onTap={{ kind: "stopRing", key: alert.key }}
+        >
           Stop
         </Button>
       </Row>
@@ -580,7 +611,11 @@ export class ClockApp implements App<Msg> {
           ) : (
             <Row gap={6} sizing={FILL_WIDTH}>
               {found.slice(0, 4).map((zone) => (
-                <Button colors={STEP} onTap={{ kind: "addZone", zone }}>
+                <Button
+                  padding={this.padding}
+                  colors={STEP}
+                  onTap={{ kind: "addZone", zone }}
+                >
                   {zone}
                 </Button>
               ))}
@@ -625,7 +660,11 @@ export class ClockApp implements App<Msg> {
         <Label font={ROW_TIME_FONT} color={TEXT}>
           {this.timeIn(world.timeZone)}
         </Label>
-        <Button colors={DANGER} onTap={{ kind: "removeZone", id: world.id }}>
+        <Button
+          padding={this.padding}
+          colors={DANGER}
+          onTap={{ kind: "removeZone", id: world.id }}
+        >
           Remove
         </Button>
       </Row>
@@ -638,7 +677,11 @@ export class ClockApp implements App<Msg> {
       <Column gap={10} sizing={FILL}>
         <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
           {this.notice()}
-          <Button colors={STEP} onTap={{ kind: "newAlarm" }}>
+          <Button
+            padding={this.padding}
+            colors={STEP}
+            onTap={{ kind: "newAlarm" }}
+          >
             New Alarm
           </Button>
         </Row>
@@ -710,10 +753,18 @@ export class ClockApp implements App<Msg> {
           {formatElapsed(this.clock.elapsed())}
         </Label>
         <Row gap={16}>
-          <Button colors={STEP} onTap={{ kind: "lapReset" }}>
+          <Button
+            padding={this.padding}
+            colors={STEP}
+            onTap={{ kind: "lapReset" }}
+          >
             {running ? "Lap" : "Reset"}
           </Button>
-          <Button colors={running ? STOP : START} onTap={{ kind: "startStop" }}>
+          <Button
+            padding={this.padding}
+            colors={running ? STOP : START}
+            onTap={{ kind: "startStop" }}
+          >
             {running ? "Stop" : "Start"}
           </Button>
         </Row>
@@ -746,15 +797,22 @@ export class ClockApp implements App<Msg> {
   private timerPage(): View<Msg> {
     const timer = this.clock.timer();
     const idle = timer.state === "idle";
+    const wide = this.width >= SIDE_BY_SIDE_WIDTH;
     const steppers = [
       this.timerStepper("hr", TIMER_STEPS.hour),
       this.timerStepper("min", TIMER_STEPS.minute),
       this.timerStepper("sec", TIMER_STEPS.second),
     ];
+    // Six presets fit one row on a wide screen, and two rows of three
+    // on a phone.
+    const presetRows = wide
+      ? [TIMER_PRESETS]
+      : [TIMER_PRESETS.slice(0, 3), TIMER_PRESETS.slice(3)];
+    // The notice comes last, below the controls, so that Start fits on
+    // a short screen.
     return (
       <Scroll sizing={FILL}>
         <Column gap={16} sizing={FILL_WIDTH} horizontal="center">
-          {this.notice()}
           <Label font={BIG_FONT} color={idle ? TEXT : ACCENT}>
             {formatCountdown(this.clock.remaining())}
           </Label>
@@ -765,37 +823,45 @@ export class ClockApp implements App<Msg> {
           )}
           {idle ? (
             <Column gap={12} horizontal="center">
-              {this.width >= SIDE_BY_SIDE_WIDTH ? (
+              {wide ? (
                 <Row gap={12}>{steppers}</Row>
               ) : (
                 <Column gap={8} horizontal="center">
                   {steppers}
                 </Column>
               )}
-              {[TIMER_PRESETS.slice(0, 3), TIMER_PRESETS.slice(3)].map(
-                (row) => (
-                  <Row gap={6}>
-                    {row.map((minutes) => (
-                      <Button
-                        colors={STEP}
-                        onTap={{ kind: "presetTimer", ms: minutes * 60_000 }}
-                      >
-                        {`${minutes} min`}
-                      </Button>
-                    ))}
-                  </Row>
-                ),
-              )}
-              <Button colors={START} onTap={{ kind: "startTimer" }}>
+              {presetRows.map((row) => (
+                <Row gap={6}>
+                  {row.map((minutes) => (
+                    <Button
+                      padding={this.padding}
+                      colors={STEP}
+                      onTap={{ kind: "presetTimer", ms: minutes * 60_000 }}
+                    >
+                      {`${minutes} min`}
+                    </Button>
+                  ))}
+                </Row>
+              ))}
+              <Button
+                padding={this.padding}
+                colors={START}
+                onTap={{ kind: "startTimer" }}
+              >
                 Start
               </Button>
             </Column>
           ) : (
             <Row gap={16}>
-              <Button colors={STEP} onTap={{ kind: "cancelTimer" }}>
+              <Button
+                padding={this.padding}
+                colors={STEP}
+                onTap={{ kind: "cancelTimer" }}
+              >
                 Cancel
               </Button>
               <Button
+                padding={this.padding}
                 colors={timer.state === "running" ? STOP : START}
                 onTap={{ kind: "pauseResume" }}
               >
@@ -803,6 +869,7 @@ export class ClockApp implements App<Msg> {
               </Button>
             </Row>
           )}
+          {this.notice()}
         </Column>
       </Scroll>
     );
@@ -818,6 +885,7 @@ export class ClockApp implements App<Msg> {
           : Math.floor((length % 60_000) / 1000);
     return (
       <Stepper
+        padding={this.arrowPadding}
         text={`${value} ${unit}`}
         width={80}
         onPrevious={{ kind: "shiftTimer", ms: -step }}
@@ -850,7 +918,11 @@ export class ClockApp implements App<Msg> {
         >
           <Column gap={14} sizing={FILL_WIDTH} horizontal="center">
             <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
-              <Button colors={STEP} onTap={{ kind: "cancel" }}>
+              <Button
+                padding={this.padding}
+                colors={STEP}
+                onTap={{ kind: "cancel" }}
+              >
                 Cancel
               </Button>
               <Label
@@ -861,7 +933,11 @@ export class ClockApp implements App<Msg> {
               >
                 {draft.id === undefined ? "New Alarm" : "Edit Alarm"}
               </Label>
-              <Button colors={STEP} onTap={{ kind: "saveAlarm" }}>
+              <Button
+                padding={this.padding}
+                colors={STEP}
+                onTap={{ kind: "saveAlarm" }}
+              >
                 Save
               </Button>
             </Row>
@@ -870,12 +946,14 @@ export class ClockApp implements App<Msg> {
             </Label>
             <Row gap={16}>
               <Stepper
+                padding={this.arrowPadding}
                 text="Hour"
                 width={50}
                 onPrevious={{ kind: "shiftAlarm", minutes: -60 }}
                 onNext={{ kind: "shiftAlarm", minutes: 60 }}
               />
               <Stepper
+                padding={this.arrowPadding}
                 text="Minute"
                 width={60}
                 onPrevious={{
@@ -918,7 +996,11 @@ export class ClockApp implements App<Msg> {
               </Label>
             )}
             {draft.id !== undefined && (
-              <Button colors={DANGER} onTap={{ kind: "deleteAlarm" }}>
+              <Button
+                padding={this.padding}
+                colors={DANGER}
+                onTap={{ kind: "deleteAlarm" }}
+              >
                 Delete Alarm
               </Button>
             )}

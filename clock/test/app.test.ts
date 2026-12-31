@@ -9,10 +9,11 @@ const ZONE = "Asia/Taipei";
 const at = (day: number, hour: number, minute = 0) =>
   instantOf({ year: 2026, month: 12, day }, { hour, minute }, ZONE);
 
-function open() {
+function open(width?: number, height?: number) {
   const time = { now: at(31, 10) };
   const clock = new Clock({ now: () => time.now });
-  const bench = new Bench(new ClockApp(clock, { now: () => time.now }));
+  const app = new ClockApp(clock, { now: () => time.now });
+  const bench = new Bench(app, width, height);
   bench.capabilities({
     ...BENCH_CAPABILITIES,
     timeZone: ZONE,
@@ -108,4 +109,36 @@ test("the timer is set with its steppers, runs, and says when it ends", () => {
   expect(bench.texts()).toContain("Time's up");
   bench.tapText("Stop");
   expect(bench.texts()).not.toContain("Time's up");
+});
+
+/** The app's part of a screen of 700 by 525 under the bar and the
+ * prompt field, as scripts/screenshots.py in WireOS draws it. */
+const SHORT_SCREEN = [700, 397] as const;
+
+test("the timer's Start fits a short screen, above the notice", () => {
+  const { bench } = open(...SHORT_SCREEN);
+  bench.tapText("Timer");
+  const [, startY, , startHeight] = bench.rectOf("Start");
+  expect(startY + startHeight).toBeLessThanOrEqual(SHORT_SCREEN[1]);
+  const [, noticeY] = bench.rectOf(RING_NOTICE);
+  expect(noticeY).toBeGreaterThan(startY);
+});
+
+/** An iPhone held upright, less the margins WireOS keeps around an app. */
+const PHONE_SCREEN = [390, 650] as const;
+
+test("on a phone the four tabs fit, and the buttons are 44 points or more", () => {
+  const { bench } = open(...PHONE_SCREEN);
+  for (const tab of ["World", "Alarms", "Stopwatch", "Timer"]) {
+    const [x, , width] = bench.rectOf(tab);
+    expect(x + width).toBeLessThanOrEqual(PHONE_SCREEN[0]);
+  }
+  bench.tapText("Timer");
+  const [, y, , height] = bench.rectOf("Start");
+  // 44 points, the least touch target of Apple's Human Interface
+  // Guidelines, as TOUCH_PADDING in shared/src/touch.ts says.
+  expect(height).toBeGreaterThanOrEqual(44);
+  const [, , arrowWidth, arrowHeight] = bench.rectOf("‹");
+  expect(Math.min(arrowWidth, arrowHeight)).toBeGreaterThanOrEqual(44);
+  expect(y + height).toBeLessThanOrEqual(PHONE_SCREEN[1]);
 });

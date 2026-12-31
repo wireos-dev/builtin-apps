@@ -1,7 +1,13 @@
 // A value that buttons on either side step back and forth: how a day or
 // a time of day is picked.
 
-import { type Font, HorizontalAlignment, type View, hex } from "viewwire";
+import {
+  type Font,
+  HorizontalAlignment,
+  type Insets,
+  type View,
+  hex,
+} from "viewwire";
 import { views } from "viewwire/jsx";
 
 export const STEP = {
@@ -25,6 +31,8 @@ export interface StepperProps<Msg> {
   readonly onNext: Msg;
   /** How wide the value is, so that the buttons stay put as it changes. */
   readonly width?: number;
+  /** The arrows' padding, the buttons' default if left out. */
+  readonly padding?: Insets | undefined;
 }
 
 /** `‹ value ›`: a tap on an arrow sends its message. */
@@ -32,7 +40,7 @@ export function Stepper<Msg>(props: StepperProps<Msg>): View<Msg> {
   const { Button, Label, Row } = views<Msg>();
   return (
     <Row gap={GAP} vertical="center">
-      <Button colors={STEP} onTap={props.onPrevious}>
+      <Button colors={STEP} padding={props.padding} onTap={props.onPrevious}>
         ‹
       </Button>
       <Label
@@ -43,7 +51,7 @@ export function Stepper<Msg>(props: StepperProps<Msg>): View<Msg> {
       >
         {props.text}
       </Label>
-      <Button colors={STEP} onTap={props.onNext}>
+      <Button colors={STEP} padding={props.padding} onTap={props.onNext}>
         ›
       </Button>
     </Row>
