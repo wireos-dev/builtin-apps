@@ -95,12 +95,18 @@ export const MAX_LABEL_LENGTH = 100;
 /** The longest timer: 99 hours, 59 minutes, and 59 seconds, which two
  * digits of hours show, as on a kitchen timer. */
 export const MAX_TIMER_MS = ((99 * 60 + 59) * 60 + 59) * 1000;
+/** The shortest timer: a second, the least the countdown shows. */
+export const MIN_TIMER_MS = 1000;
 /** The most laps the stopwatch keeps: picked, so that a result of the
  * tools stays small. */
 export const MAX_LAPS = 100;
 /** The length of a timer that was never set: 5 minutes, picked as a
  * common one. */
 export const DEFAULT_TIMER_MS = 5 * 60 * 1000;
+/** How many days after today an alarm's next ring is looked for: today's
+ * time may be past, and tomorrow's skipped by a change of the clock, so
+ * the day after is the latest it can be. */
+const DAYS_AHEAD = 2;
 
 /** The city of `zone`, as the list calls it: its last part, with spaces
  * for underscores, such as "New York" of America/New_York. */
@@ -120,10 +126,19 @@ function knownZones(): string[] {
   );
 }
 
+/** How many time zones a search finds when the caller does not say:
+ * picked, more than the screen offers and few enough for a tool's
+ * result. */
+const FIND_LIMIT = 8;
+/** The longest name of a place searched for: picked, longer than any
+ * IANA time zone's ID, the longest of which, such as
+ * America/Argentina/ComodRivadavia, are 32 characters. */
+export const MAX_PLACE_LENGTH = 64;
+
 /** The time zones whose ID or city holds `text`, ignoring case and
  * spaces, those whose city starts with it first; an exact ID first of
  * all. */
-export function findTimeZones(text: string, limit = 8): string[] {
+export function findTimeZones(text: string, limit = FIND_LIMIT): string[] {
   const query = text.trim().toLowerCase().replaceAll(" ", "_");
   if (query === "") {
     return [];
@@ -289,7 +304,7 @@ export class Clock {
     const today = civilAt(after, zone).date;
     // Today's time may be past, or skipped by a change of the clock:
     // the next of the following two days is it.
-    for (let days = 0; days <= 2; days++) {
+    for (let days = 0; days <= DAYS_AHEAD; days++) {
       const date: CivilDate = addDays(today, days);
       const at = instantOf(
         date,
@@ -496,7 +511,7 @@ function checkedTime(hour: number, minute: number): void {
 }
 
 function checkedDuration(ms: number): void {
-  if (!Number.isFinite(ms) || ms < 1000 || ms > MAX_TIMER_MS) {
+  if (!Number.isFinite(ms) || ms < MIN_TIMER_MS || ms > MAX_TIMER_MS) {
     throw new ClockError(
       `a timer is from 1 second to ${MAX_TIMER_MS / 3_600_000} hours`,
     );

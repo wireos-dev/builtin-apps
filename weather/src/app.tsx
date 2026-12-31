@@ -19,7 +19,7 @@ import { views } from "viewwire/jsx";
 import { Settings } from "wireos";
 import { Questions } from "../../shared/src/confirm.ts";
 import { parseDate } from "../../shared/src/dates.ts";
-import { QuestionSheet } from "../../shared/src/question.tsx";
+import { QuestionSheet, sheetWidth } from "../../shared/src/question.tsx";
 import {
   type Region,
   formatDay,
@@ -81,8 +81,49 @@ const ROW_FONT: Font = { size: 16 };
 const SMALL_FONT: Font = { size: 12 };
 const SECTION_FONT: Font = { size: 13, weight: 600 };
 
-/** The space around the screen's content. */
+// The measures here are in logical pixels, picked near those of Apple's
+// Weather; nothing was measured for them unless a comment says so.
+
+/** The card's text: the place, the glyph of the sky, the temperature,
+ * and what the sky is. */
+const CARD_PLACE_FONT: Font = { size: 26, weight: 500 };
+const CARD_GLYPH_FONT: Font = { size: 44 };
+const CARD_TEMPERATURE_FONT: Font = { size: 72, weight: 200 };
+const CARD_SKY_FONT: Font = { size: 18 };
+/** The glyph of an hour's sky, and of a day's. */
+const HOUR_GLYPH_FONT: Font = { size: 22 };
+const DAY_GLYPH_FONT: Font = { size: 20 };
+/** The box that says a fetch failed: red's tint. */
+const FAILURE_BACKGROUND = hex(0xffe5e3);
+
+/** The space around the screen's content, and between its parts. */
 const MARGIN = 16;
+const GAP = 10;
+/** The space between a section's title and its contents, and between
+ * the buttons of a row of places. */
+const SECTION_GAP = 6;
+/** The space between the parts of a place: the card, the hours, and the
+ * days. */
+const PLACE_GAP = 12;
+/** The space between a row's parts. */
+const ROW_GAP = 8;
+/** The corners of a text field, and of a box, an hour, and the days. */
+const FIELD_RADIUS = 8;
+const BOX_RADIUS = 10;
+/** The card of the weather now: the space inside it, its corners, and
+ * between its lines. */
+const CARD_PADDING = 20;
+const CARD_RADIUS = 16;
+const CARD_GAP = 4;
+/** An hour: the space between hours, between an hour's lines, and
+ * around them. */
+const HOUR_GAP = 4;
+const HOUR_PADDING = 6;
+/** A day's row: the space around it, the hairline between two, and how
+ * wide its day is, "Today" in `ROW_FONT`. */
+const DAY_PADDING = 10;
+const SEPARATOR_HEIGHT = 1;
+const DAY_WIDTH = 64;
 /** The space inside the box that says a fetch failed, and about how
  * wide its Try Again is with the gap: its text, about 70 on the web
  * display, its padding, and 8. */
@@ -105,6 +146,11 @@ const FIRST_WET_CODE = 51;
 /** A chance of rain below this is not shown, as Apple's Weather leaves
  * it out: picked. */
 const SHOWN_CHANCE = 20;
+
+/** Where the hour and the minute are in a local time as Open-Meteo
+ * writes it, ISO 8601's "2026-12-31T19:15". */
+const HOUR_CHARACTERS = [11, 13] as const;
+const MINUTE_CHARACTERS = [14, 16] as const;
 
 /** The attribution Open-Meteo's licence asks for next to its data
  * (https://open-meteo.com/en/licence). */
@@ -135,6 +181,7 @@ export class WeatherApp implements App<Msg> {
   private query = "";
   private search: Search = { kind: "idle" };
   private send: ((message: Msg) => void) | undefined;
+  /** The screen's width until the display says it: a tablet's, picked. */
   private width = 800;
   readonly searchField = FieldId.create();
 
@@ -294,7 +341,7 @@ export class WeatherApp implements App<Msg> {
     const shown = this.shown;
     return (
       <Stack sizing={FILL} style={{ backgroundColor: WHITE }}>
-        <Column sizing={FILL} gap={10} padding={Insets.all(MARGIN)}>
+        <Column sizing={FILL} gap={GAP} padding={Insets.all(MARGIN)}>
           <Label font={TITLE_FONT} color={ACCENT} sizing={FILL_WIDTH}>
             Weather
           </Label>
@@ -311,7 +358,7 @@ export class WeatherApp implements App<Msg> {
         {this.questions.current !== undefined && (
           <QuestionSheet
             question={this.questions.current}
-            width={Math.min(360, this.width - 24)}
+            width={sheetWidth(this.width)}
             onAnswer={(yes): Msg => ({ kind: "answer", yes })}
             ignore={{ kind: "ignore" }}
           />
@@ -327,9 +374,9 @@ export class WeatherApp implements App<Msg> {
       places[0]?.latitude === DEFAULT_PLACE.latitude &&
       places[0]?.longitude === DEFAULT_PLACE.longitude;
     return (
-      <Column gap={6} sizing={FILL_WIDTH}>
+      <Column gap={SECTION_GAP} sizing={FILL_WIDTH}>
         <Scroll axis="horizontal" sizing={FILL_WIDTH}>
-          <Row gap={6}>
+          <Row gap={SECTION_GAP}>
             {places.map((place) => (
               <Button
                 padding={this.padding}
@@ -356,7 +403,7 @@ export class WeatherApp implements App<Msg> {
   private searchArea(): View<Msg> {
     const search = this.search;
     return (
-      <Column gap={6} sizing={FILL_WIDTH}>
+      <Column gap={SECTION_GAP} sizing={FILL_WIDTH}>
         <TextField
           id={this.searchField}
           text={this.query}
@@ -366,7 +413,7 @@ export class WeatherApp implements App<Msg> {
           onChange={(text) => ({ kind: "search", text })}
           onSubmit={() => ({ kind: "find" })}
           sizing={FILL_WIDTH}
-          style={{ backgroundColor: FIELD, cornerRadius: 8 }}
+          style={{ backgroundColor: FIELD, cornerRadius: FIELD_RADIUS }}
         />
         {search.kind === "searching" && (
           <Label font={SMALL_FONT} color={SECONDARY}>
@@ -388,7 +435,7 @@ export class WeatherApp implements App<Msg> {
             </Label>
           ) : (
             <Scroll axis="horizontal" sizing={FILL_WIDTH}>
-              <Row gap={6}>
+              <Row gap={SECTION_GAP}>
                 {search.places.map((place, index) => (
                   <Button
                     padding={this.padding}
@@ -425,14 +472,17 @@ export class WeatherApp implements App<Msg> {
       </Button>
     );
     return (
-      <Column gap={12} sizing={FILL_WIDTH}>
+      <Column gap={PLACE_GAP} sizing={FILL_WIDTH}>
         {status.kind === "failed" && (
           <Row
-            gap={8}
+            gap={ROW_GAP}
             vertical="center"
             sizing={FILL_WIDTH}
             padding={Insets.all(FAILURE_PADDING)}
-            style={{ backgroundColor: hex(0xffe5e3), cornerRadius: 10 }}
+            style={{
+              backgroundColor: FAILURE_BACKGROUND,
+              cornerRadius: BOX_RADIUS,
+            }}
           >
             <Lines
               text={`Could not get the weather: ${status.error}`}
@@ -460,7 +510,7 @@ export class WeatherApp implements App<Msg> {
             </Label>
           )
         ) : (
-          <Column gap={12} sizing={FILL_WIDTH}>
+          <Column gap={PLACE_GAP} sizing={FILL_WIDTH}>
             {this.card(place, forecast)}
             {this.hours(forecast.hours)}
             {this.days(forecast.days)}
@@ -472,12 +522,12 @@ export class WeatherApp implements App<Msg> {
         {this.width < PHONE_WIDTH ? (
           // A phone has no room for both in a row: the attribution
           // would be cut off.
-          <Column gap={8} horizontal="start" sizing={FILL_WIDTH}>
+          <Column gap={ROW_GAP} horizontal="start" sizing={FILL_WIDTH}>
             {attribution}
             {remove}
           </Column>
         ) : (
-          <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
+          <Row gap={ROW_GAP} vertical="center" sizing={FILL_WIDTH}>
             {attribution}
             {remove}
           </Row>
@@ -498,27 +548,27 @@ export class WeatherApp implements App<Msg> {
           : NIGHT_SKY;
     return (
       <Column
-        gap={4}
+        gap={CARD_GAP}
         horizontal="center"
         sizing={FILL_WIDTH}
-        padding={Insets.all(20)}
-        style={{ backgroundColor: sky, cornerRadius: 16 }}
+        padding={Insets.all(CARD_PADDING)}
+        style={{ backgroundColor: sky, cornerRadius: CARD_RADIUS }}
       >
-        <Label font={{ size: 26, weight: 500 }} color={ON_SKY}>
+        <Label font={CARD_PLACE_FONT} color={ON_SKY}>
           {place.name}
         </Label>
         <Label font={SMALL_FONT} color={ON_SKY_SECONDARY}>
           {place.region}
         </Label>
-        <Row gap={8} vertical="center">
-          <Label font={{ size: 44 }} color={ON_SKY}>
+        <Row gap={ROW_GAP} vertical="center">
+          <Label font={CARD_GLYPH_FONT} color={ON_SKY}>
             {glyphOf(current.code, current.isDay)}
           </Label>
-          <Label font={{ size: 72, weight: 200 }} color={ON_SKY}>
+          <Label font={CARD_TEMPERATURE_FONT} color={ON_SKY}>
             {formatTemperature(current.temperature, unit)}
           </Label>
         </Row>
-        <Label font={{ size: 18 }} color={ON_SKY}>
+        <Label font={CARD_SKY_FONT} color={ON_SKY}>
           {describe(current.code)}
         </Label>
         {today !== undefined && (
@@ -536,14 +586,14 @@ export class WeatherApp implements App<Msg> {
   /** A time of the place's day, 2026-12-31T19:15, as the user's clock
    * writes it. */
   private localTime(time: string): string {
-    const hour = Number(time.slice(11, 13));
-    const minute = Number(time.slice(14, 16));
+    const hour = Number(time.slice(...HOUR_CHARACTERS));
+    const minute = Number(time.slice(...MINUTE_CHARACTERS));
     return formatTime({ hour, minute }, this.region);
   }
 
   /** An hour of the place's day, as the user's clock writes it. */
   private hourLabel(time: string): string {
-    const hour = Number(time.slice(11, 13));
+    const hour = Number(time.slice(...HOUR_CHARACTERS));
     return new Intl.DateTimeFormat(this.region.locale, {
       hour: "numeric",
       hourCycle: this.region.hour12 ? "h12" : "h23",
@@ -554,24 +604,24 @@ export class WeatherApp implements App<Msg> {
   private hours(hours: readonly Hour[]): View<Msg> {
     const unit = this.unit;
     return (
-      <Column gap={6} sizing={FILL_WIDTH}>
+      <Column gap={SECTION_GAP} sizing={FILL_WIDTH}>
         <Label font={SECTION_FONT} color={SECONDARY} sizing={FILL_WIDTH}>
           NEXT HOURS
         </Label>
         <Scroll axis="horizontal" sizing={FILL_WIDTH}>
-          <Row gap={4}>
+          <Row gap={HOUR_GAP}>
             {hours.slice(0, SHOWN_HOURS).map((hour, index) => (
               <Column
-                gap={4}
+                gap={HOUR_GAP}
                 horizontal="center"
                 sizing={{ width: HOUR_WIDTH, height: "fit" }}
-                padding={Insets.all(6)}
-                style={{ backgroundColor: FIELD, cornerRadius: 10 }}
+                padding={Insets.all(HOUR_PADDING)}
+                style={{ backgroundColor: FIELD, cornerRadius: BOX_RADIUS }}
               >
                 <Label font={SMALL_FONT} color={SECONDARY}>
                   {index === 0 ? "Now" : this.hourLabel(hour.time)}
                 </Label>
-                <Label font={{ size: 22 }} color={TEXT}>
+                <Label font={HOUR_GLYPH_FONT} color={TEXT}>
                   {glyphOf(hour.code, hour.isDay)}
                 </Label>
                 <Label font={ROW_FONT} color={TEXT}>
@@ -599,31 +649,31 @@ export class WeatherApp implements App<Msg> {
   private days(days: readonly Day[]): View<Msg> {
     const unit = this.unit;
     return (
-      <Column gap={6} sizing={FILL_WIDTH}>
+      <Column gap={SECTION_GAP} sizing={FILL_WIDTH}>
         <Label font={SECTION_FONT} color={SECONDARY} sizing={FILL_WIDTH}>
           {`${days.length}-DAY FORECAST`}
         </Label>
         <Column
-          gap={1}
+          gap={SEPARATOR_HEIGHT}
           sizing={FILL_WIDTH}
-          style={{ backgroundColor: SEPARATOR, cornerRadius: 10 }}
+          style={{ backgroundColor: SEPARATOR, cornerRadius: BOX_RADIUS }}
         >
           {days.map((day, index) => (
             <Row
-              gap={8}
+              gap={ROW_GAP}
               vertical="center"
               sizing={FILL_WIDTH}
-              padding={Insets.all(10)}
+              padding={Insets.all(DAY_PADDING)}
               style={{ backgroundColor: FIELD }}
             >
               <Label
                 font={ROW_FONT}
                 color={TEXT}
-                sizing={{ width: 64, height: "fit" }}
+                sizing={{ width: DAY_WIDTH, height: "fit" }}
               >
                 {this.dayLabel(day, index)}
               </Label>
-              <Label font={{ size: 20 }} color={TEXT}>
+              <Label font={DAY_GLYPH_FONT} color={TEXT}>
                 {glyphOf(day.code)}
               </Label>
               <Label font={SMALL_FONT} color={ACCENT} sizing={FILL_WIDTH}>

@@ -13,6 +13,7 @@ import {
   type Clock,
   ClockError,
   MAX_LABEL_LENGTH,
+  MAX_PLACE_LENGTH,
   MAX_TIMER_MS,
   type Timer,
   type WorldClock,
@@ -141,7 +142,11 @@ export function clockTools(
         inputSchema: {
           type: "object",
           properties: {
-            place: { type: "string", minLength: 1, maxLength: 64 },
+            place: {
+              type: "string",
+              minLength: 1,
+              maxLength: MAX_PLACE_LENGTH,
+            },
             label: LABEL,
           },
           required: ["place"],

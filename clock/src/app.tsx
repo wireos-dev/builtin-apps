@@ -13,14 +13,25 @@ import {
   type View,
   type ViewportSize,
   hex,
-  rgba,
   unreachable,
 } from "viewwire";
 import { views } from "viewwire/jsx";
 import { Settings } from "wireos";
 import { Questions } from "../../shared/src/confirm.ts";
-import { civilAt, daysBetween } from "../../shared/src/dates.ts";
-import { QuestionSheet } from "../../shared/src/question.tsx";
+import {
+  MINUTES_PER_DAY,
+  civilAt,
+  daysBetween,
+} from "../../shared/src/dates.ts";
+import {
+  QuestionSheet,
+  SHEET_GAP,
+  SHEET_PADDING,
+  SHEET_RADIUS,
+  SHEET_SCRIM,
+  SHEET_TITLE_FONT,
+  sheetWidth,
+} from "../../shared/src/question.tsx";
 import { type Region, formatTime, regionOf } from "../../shared/src/region.ts";
 import { Lines } from "../../shared/src/lines.tsx";
 import { STEP, Stepper } from "../../shared/src/stepper.tsx";
@@ -35,6 +46,7 @@ import {
   type Clock,
   ClockError,
   MAX_TIMER_MS,
+  MIN_TIMER_MS,
   type Ring,
   type WorldClock,
   cityOf,
@@ -101,8 +113,57 @@ const ROW_TIME_FONT: Font = { size: 32, weight: 300 };
 /** The figures of the stopwatch and the timer. */
 const BIG_FONT: Font = { size: 64, weight: 300 };
 
-/** The space around the screen's content. */
+// The measures here are in logical pixels, picked near those of iOS's
+// Clock; nothing was measured for them unless a comment says so.
+
+/** The figures of a world clock's time beside where the user is, and of
+ * the alarm's time in its sheet. */
+const HERE_TIME_FONT: Font = { size: 44, weight: 300 };
+/** A world clock's city, and an alert's title. */
+const CITY_FONT: Font = { size: 20 };
+const ALERT_TITLE_FONT: Font = { size: 16, weight: 600 };
+/** The text of the sheet's label field, 17, the body text of iOS's Human
+ * Interface Guidelines; and of its switch. */
+const SHEET_FIELD_FONT: Font = { size: 17 };
+const SHEET_SMALL_FONT: Font = { size: 15 };
+
+/** The space around the screen's content, and between its parts. */
 const MARGIN = 16;
+const GAP = 12;
+/** The space between the tabs, and between the buttons of a row of
+ * cities or of timers. */
+const BUTTON_GAP = 6;
+/** The space between the parts of a page, between a row's text and its
+ * time or switch, and between the big controls of the stopwatch and the
+ * timer. */
+const PAGE_GAP = 10;
+const ROW_GAP = 12;
+const CONTROL_GAP = 16;
+/** The space between a title and what is beside it, and between the
+ * steppers of the timer stacked on a phone. */
+const SMALL_GAP = 8;
+/** The space between the two lines of a row or an alert. */
+const LINE_GAP = 2;
+/** The hairline between two rows. */
+const SEPARATOR_HEIGHT = 1;
+/** The space around a row's contents, and an alert's, and its corners. */
+const ROW_PADDING = 10;
+const ALERT_PADDING = 12;
+const ALERT_RADIUS = 10;
+/** The corners of a text field. */
+const FIELD_RADIUS = 8;
+/** How many of the time zones found are offered as buttons: picked, as
+ * four fit one row on a tablet. */
+const MAX_FOUND = 4;
+/** The sheet is wider than a question, for the two steppers side by side
+ * with their words. */
+const ALARM_SHEET_WIDTH = 400;
+/** The width of the steppers' values: "Hour" and "Minute" in the sheet,
+ * and "59 min" in the timer, in the stepper's font. */
+const HOUR_WIDTH = 50;
+const MINUTE_WIDTH = 60;
+const TIMER_VALUE_WIDTH = 80;
+
 /** About how wide New Alarm is beside the notice, with the gap: its
  * text, about 85 on the web display, its padding, and 8. */
 const NEW_ALARM_WIDTH = 125;
@@ -192,6 +253,7 @@ export class ClockApp implements App<Msg> {
   private rung = 0;
   /** Until when alarms and the timer have been looked at. */
   private checked: number;
+  /** The screen's width until the display says it: a tablet's, picked. */
   private width = 800;
   readonly searchField = FieldId.create();
 
@@ -316,7 +378,9 @@ export class ClockApp implements App<Msg> {
         break;
       case "shiftAlarm":
         if (this.draft !== undefined) {
-          const minutes = (this.draft.minutes + message.minutes + 1440) % 1440;
+          const minutes =
+            (this.draft.minutes + message.minutes + MINUTES_PER_DAY) %
+            MINUTES_PER_DAY;
           this.draft = { ...this.draft, minutes, error: undefined };
         }
         break;
@@ -358,7 +422,7 @@ export class ClockApp implements App<Msg> {
         break;
       case "shiftTimer": {
         const length = this.clock.timer().durationMs + message.ms;
-        if (length >= 1000 && length <= MAX_TIMER_MS) {
+        if (length >= MIN_TIMER_MS && length <= MAX_TIMER_MS) {
           this.attempt(() => this.clock.setTimerDuration(length));
         }
         break;
@@ -448,11 +512,11 @@ export class ClockApp implements App<Msg> {
     const phone = this.width < PHONE_WIDTH;
     return (
       <Stack sizing={FILL} style={{ backgroundColor: WHITE }}>
-        <Column sizing={FILL} gap={12} padding={Insets.all(MARGIN)}>
+        <Column sizing={FILL} gap={GAP} padding={Insets.all(MARGIN)}>
           <Label font={TITLE_FONT} color={ACCENT} sizing={FILL_WIDTH}>
             Clock
           </Label>
-          <Row gap={6} sizing={FILL_WIDTH}>
+          <Row gap={BUTTON_GAP} sizing={FILL_WIDTH}>
             {TABS.map(({ tab, title, short }) => (
               <Button
                 padding={phone ? PHONE_TAB_PADDING : undefined}
@@ -470,7 +534,7 @@ export class ClockApp implements App<Msg> {
         {this.questions.current !== undefined && (
           <QuestionSheet
             question={this.questions.current}
-            width={Math.min(360, this.width - 24)}
+            width={sheetWidth(this.width)}
             onAnswer={(yes): Msg => ({ kind: "answer", yes })}
             ignore={{ kind: "ignore" }}
           />
@@ -509,17 +573,17 @@ export class ClockApp implements App<Msg> {
     const title = ring.kind === "timer" ? "Timer" : "Alarm";
     return (
       <Row
-        gap={8}
+        gap={SMALL_GAP}
         vertical="center"
         sizing={FILL_WIDTH}
-        padding={Insets.all(12)}
-        style={{ backgroundColor: ACCENT, cornerRadius: 10 }}
+        padding={Insets.all(ALERT_PADDING)}
+        style={{ backgroundColor: ACCENT, cornerRadius: ALERT_RADIUS }}
       >
-        <Column gap={2} horizontal="start" sizing={FILL_WIDTH}>
+        <Column gap={LINE_GAP} horizontal="start" sizing={FILL_WIDTH}>
           <Label font={SMALL_FONT} color={WHITE}>
             {title}
           </Label>
-          <Label font={{ size: 16, weight: 600 }} color={WHITE}>
+          <Label font={ALERT_TITLE_FONT} color={WHITE}>
             {ring.label === ""
               ? ring.kind === "timer"
                 ? "Time's up"
@@ -570,7 +634,7 @@ export class ClockApp implements App<Msg> {
     const days = daysBetween(here.date, there.date);
     const day = days === 0 ? "Today" : days > 0 ? "Tomorrow" : "Yesterday";
     const minutes =
-      days * 1440 +
+      days * MINUTES_PER_DAY +
       (there.time.hour * 60 + there.time.minute) -
       (here.time.hour * 60 + here.time.minute);
     if (minutes === 0) {
@@ -585,9 +649,9 @@ export class ClockApp implements App<Msg> {
     const found = findTimeZones(this.search);
     const zone = this.region.timeZone;
     return (
-      <Column gap={10} sizing={FILL}>
-        <Row gap={8} vertical="end" sizing={FILL_WIDTH}>
-          <Column gap={2} horizontal="start" sizing={FILL_WIDTH}>
+      <Column gap={PAGE_GAP} sizing={FILL}>
+        <Row gap={SMALL_GAP} vertical="end" sizing={FILL_WIDTH}>
+          <Column gap={LINE_GAP} horizontal="start" sizing={FILL_WIDTH}>
             <Label font={SMALL_FONT} color={SECONDARY}>
               Here
             </Label>
@@ -595,7 +659,7 @@ export class ClockApp implements App<Msg> {
               {cityOf(zone)}
             </Label>
           </Column>
-          <Label font={{ size: 44, weight: 300 }} color={TEXT}>
+          <Label font={HERE_TIME_FONT} color={TEXT}>
             {this.timeIn(zone)}
           </Label>
         </Row>
@@ -612,7 +676,7 @@ export class ClockApp implements App<Msg> {
               : { kind: "addZone", zone: found[0] }
           }
           sizing={FILL_WIDTH}
-          style={{ backgroundColor: FIELD, cornerRadius: 8 }}
+          style={{ backgroundColor: FIELD, cornerRadius: FIELD_RADIUS }}
         />
         {this.search.trim() !== "" &&
           (found.length === 0 ? (
@@ -620,8 +684,8 @@ export class ClockApp implements App<Msg> {
               No time zone has that city
             </Label>
           ) : (
-            <Row gap={6} sizing={FILL_WIDTH}>
-              {found.slice(0, 4).map((zone) => (
+            <Row gap={BUTTON_GAP} sizing={FILL_WIDTH}>
+              {found.slice(0, MAX_FOUND).map((zone) => (
                 <Button
                   padding={this.padding}
                   colors={STEP}
@@ -640,7 +704,7 @@ export class ClockApp implements App<Msg> {
           <Scroll sizing={FILL}>
             <Column
               sizing={FILL_WIDTH}
-              gap={1}
+              gap={SEPARATOR_HEIGHT}
               style={{ backgroundColor: SEPARATOR }}
             >
               {this.clock.worldClocks().map((world) => this.worldRow(world))}
@@ -655,16 +719,16 @@ export class ClockApp implements App<Msg> {
     return (
       <Row
         sizing={FILL_WIDTH}
-        gap={12}
+        gap={ROW_GAP}
         vertical="center"
-        padding={Insets.all(10)}
+        padding={Insets.all(ROW_PADDING)}
         style={{ backgroundColor: WHITE }}
       >
-        <Column gap={2} horizontal="start" sizing={FILL_WIDTH}>
+        <Column gap={LINE_GAP} horizontal="start" sizing={FILL_WIDTH}>
           <Label font={SMALL_FONT} color={SECONDARY}>
             {this.differenceOf(world.timeZone)}
           </Label>
-          <Label font={{ size: 20 }} color={TEXT}>
+          <Label font={CITY_FONT} color={TEXT}>
             {world.label}
           </Label>
         </Column>
@@ -691,14 +755,14 @@ export class ClockApp implements App<Msg> {
     );
     // On a phone the notice needs the whole width, above the button.
     return (
-      <Column gap={10} sizing={FILL}>
+      <Column gap={PAGE_GAP} sizing={FILL}>
         {this.width < PHONE_WIDTH ? (
-          <Column gap={8} horizontal="start" sizing={FILL_WIDTH}>
+          <Column gap={SMALL_GAP} horizontal="start" sizing={FILL_WIDTH}>
             {this.notice(this.width - 2 * MARGIN)}
             {newAlarm}
           </Column>
         ) : (
-          <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
+          <Row gap={SMALL_GAP} vertical="center" sizing={FILL_WIDTH}>
             {this.notice(this.width - 2 * MARGIN - NEW_ALARM_WIDTH)}
             {newAlarm}
           </Row>
@@ -711,7 +775,7 @@ export class ClockApp implements App<Msg> {
           <Scroll sizing={FILL}>
             <Column
               sizing={FILL_WIDTH}
-              gap={1}
+              gap={SEPARATOR_HEIGHT}
               style={{ backgroundColor: SEPARATOR }}
             >
               {alarms.map((alarm) => this.alarmRow(alarm))}
@@ -728,16 +792,16 @@ export class ClockApp implements App<Msg> {
     return (
       <Row
         sizing={FILL_WIDTH}
-        gap={12}
+        gap={ROW_GAP}
         vertical="center"
-        padding={Insets.all(10)}
+        padding={Insets.all(ROW_PADDING)}
         style={{ backgroundColor: WHITE }}
       >
         <Widget
           widget={new Tap<Msg>({ kind: "editAlarm", id: alarm.id })}
           sizing={FILL_WIDTH}
         >
-          <Column gap={2} horizontal="start" sizing={FILL_WIDTH}>
+          <Column gap={LINE_GAP} horizontal="start" sizing={FILL_WIDTH}>
             <Label font={ROW_TIME_FONT} color={color}>
               {formatTime(
                 { hour: alarm.hour, minute: alarm.minute },
@@ -766,11 +830,11 @@ export class ClockApp implements App<Msg> {
       split: total - (watch.laps[index - 1] ?? 0),
     }));
     return (
-      <Column gap={16} sizing={FILL} horizontal="center">
+      <Column gap={CONTROL_GAP} sizing={FILL} horizontal="center">
         <Label font={BIG_FONT} color={TEXT}>
           {formatElapsed(this.clock.elapsed())}
         </Label>
-        <Row gap={16}>
+        <Row gap={CONTROL_GAP}>
           <Button
             padding={this.padding}
             colors={STEP}
@@ -789,13 +853,13 @@ export class ClockApp implements App<Msg> {
         <Scroll sizing={FILL}>
           <Column
             sizing={FILL_WIDTH}
-            gap={1}
+            gap={SEPARATOR_HEIGHT}
             style={{ backgroundColor: SEPARATOR }}
           >
             {laps.reverse().map(({ number, split }) => (
               <Row
                 sizing={FILL_WIDTH}
-                padding={Insets.all(10)}
+                padding={Insets.all(ROW_PADDING)}
                 style={{ backgroundColor: WHITE }}
               >
                 <Label font={ROW_FONT} color={TEXT} sizing={FILL_WIDTH}>
@@ -830,7 +894,7 @@ export class ClockApp implements App<Msg> {
     // a short screen.
     return (
       <Scroll sizing={FILL}>
-        <Column gap={16} sizing={FILL_WIDTH} horizontal="center">
+        <Column gap={CONTROL_GAP} sizing={FILL_WIDTH} horizontal="center">
           <Label font={BIG_FONT} color={idle ? TEXT : ACCENT}>
             {formatCountdown(this.clock.remaining())}
           </Label>
@@ -840,16 +904,16 @@ export class ClockApp implements App<Msg> {
             </Label>
           )}
           {idle ? (
-            <Column gap={12} horizontal="center">
+            <Column gap={GAP} horizontal="center">
               {wide ? (
-                <Row gap={12}>{steppers}</Row>
+                <Row gap={GAP}>{steppers}</Row>
               ) : (
-                <Column gap={8} horizontal="center">
+                <Column gap={SMALL_GAP} horizontal="center">
                   {steppers}
                 </Column>
               )}
               {presetRows.map((row) => (
-                <Row gap={6}>
+                <Row gap={BUTTON_GAP}>
                   {row.map((minutes) => (
                     <Button
                       padding={this.padding}
@@ -870,7 +934,7 @@ export class ClockApp implements App<Msg> {
               </Button>
             </Column>
           ) : (
-            <Row gap={16}>
+            <Row gap={CONTROL_GAP}>
               <Button
                 padding={this.padding}
                 colors={STEP}
@@ -905,7 +969,7 @@ export class ClockApp implements App<Msg> {
       <Stepper
         padding={this.arrowPadding}
         text={`${value} ${unit}`}
-        width={80}
+        width={TIMER_VALUE_WIDTH}
         onPrevious={{ kind: "shiftTimer", ms: -step }}
         onNext={{ kind: "shiftTimer", ms: step }}
       />
@@ -913,7 +977,7 @@ export class ClockApp implements App<Msg> {
   }
 
   private sheet(draft: Draft): View<Msg> {
-    const width = Math.min(400, this.width - 24);
+    const width = sheetWidth(this.width, ALARM_SHEET_WIDTH);
     const time = {
       hour: Math.floor(draft.minutes / 60),
       minute: draft.minutes % 60,
@@ -927,15 +991,20 @@ export class ClockApp implements App<Msg> {
           )
         }
         sizing={FILL}
-        style={{ backgroundColor: rgba(0, 0, 0, 0.3) }}
+        style={{ backgroundColor: SHEET_SCRIM }}
       >
         <Widget
-          widget={new Tap<Msg>({ kind: "ignore" }, { padding: Insets.all(16) })}
+          widget={
+            new Tap<Msg>(
+              { kind: "ignore" },
+              { padding: Insets.all(SHEET_PADDING) },
+            )
+          }
           sizing={{ width, height: "fit" }}
-          style={{ backgroundColor: WHITE, cornerRadius: 14 }}
+          style={{ backgroundColor: WHITE, cornerRadius: SHEET_RADIUS }}
         >
-          <Column gap={14} sizing={FILL_WIDTH} horizontal="center">
-            <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
+          <Column gap={SHEET_GAP} sizing={FILL_WIDTH} horizontal="center">
+            <Row gap={SMALL_GAP} vertical="center" sizing={FILL_WIDTH}>
               <Button
                 padding={this.padding}
                 colors={STEP}
@@ -944,7 +1013,7 @@ export class ClockApp implements App<Msg> {
                 Cancel
               </Button>
               <Label
-                font={{ size: 17, weight: 600 }}
+                font={SHEET_TITLE_FONT}
                 color={TEXT}
                 alignment={HorizontalAlignment.CENTER}
                 sizing={FILL_WIDTH}
@@ -959,21 +1028,21 @@ export class ClockApp implements App<Msg> {
                 Save
               </Button>
             </Row>
-            <Label font={{ size: 44, weight: 300 }} color={TEXT}>
+            <Label font={HERE_TIME_FONT} color={TEXT}>
               {formatTime(time, this.region)}
             </Label>
-            <Row gap={16}>
+            <Row gap={CONTROL_GAP}>
               <Stepper
                 padding={this.arrowPadding}
                 text="Hour"
-                width={50}
+                width={HOUR_WIDTH}
                 onPrevious={{ kind: "shiftAlarm", minutes: -60 }}
                 onNext={{ kind: "shiftAlarm", minutes: 60 }}
               />
               <Stepper
                 padding={this.arrowPadding}
                 text="Minute"
-                width={60}
+                width={MINUTE_WIDTH}
                 onPrevious={{
                   kind: "shiftAlarm",
                   minutes: -ALARM_STEP_MINUTES,
@@ -984,12 +1053,12 @@ export class ClockApp implements App<Msg> {
             <TextField
               text={draft.label}
               placeholder="Label"
-              font={{ size: 17 }}
+              font={SHEET_FIELD_FONT}
               color={TEXT}
               onChange={(text) => ({ kind: "alarmLabel", text })}
               onSubmit={() => ({ kind: "saveAlarm" })}
               sizing={FILL_WIDTH}
-              style={{ backgroundColor: FIELD, cornerRadius: 8 }}
+              style={{ backgroundColor: FIELD, cornerRadius: FIELD_RADIUS }}
             />
             <Widget
               widget={
@@ -997,8 +1066,8 @@ export class ClockApp implements App<Msg> {
               }
               sizing={FILL_WIDTH}
             >
-              <Row gap={8} vertical="center" sizing={FILL_WIDTH}>
-                <Label font={{ size: 15 }} color={TEXT} sizing={FILL_WIDTH}>
+              <Row gap={SMALL_GAP} vertical="center" sizing={FILL_WIDTH}>
+                <Label font={SHEET_SMALL_FONT} color={TEXT} sizing={FILL_WIDTH}>
                   Every Day
                 </Label>
                 <Toggle
