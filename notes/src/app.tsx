@@ -782,6 +782,11 @@ export class NotesApp implements App<Msg> {
     const toolbar = this.wholeToolbar(narrow)
       ? this.wholeToolbarRows(narrow, note !== undefined)
       : this.phoneToolbar(narrow, note !== undefined);
+    // The editor is in a stack, so that on a narrow screen, where its
+    // pane takes the place of the list's, it never takes over the
+    // widget of the list's search field, which keeps that field's
+    // background; and the toolbar is one column, so that the editor
+    // stays where it is in its pane as the toolbar changes.
     return (
       <Column
         sizing={FILL}
@@ -789,24 +794,28 @@ export class NotesApp implements App<Msg> {
         padding={Insets.all(PANE_PADDING)}
         style={{ backgroundColor: WHITE }}
       >
-        {toolbar}
+        <Column sizing={FILL_WIDTH} gap={PANE_GAP}>
+          {toolbar}
+        </Column>
         {note === undefined ? (
           <Label font={ROW_FONT} color={SECONDARY}>
             No Note
           </Label>
         ) : (
-          <TextField
-            id={this.editor}
-            kind="rich"
-            text={note.markdown}
-            font={this.bodyFont()}
-            color={TEXT}
-            accent={ACCENT}
-            padding={{ x: EDITOR_PADDING, y: EDITOR_PADDING }}
-            onChange={(text) => ({ kind: "edited", text })}
-            onFocus={(on) => ({ kind: "editing", on })}
-            sizing={FILL}
-          />
+          <Stack sizing={FILL}>
+            <TextField
+              id={this.editor}
+              kind="rich"
+              text={note.markdown}
+              font={this.bodyFont()}
+              color={TEXT}
+              accent={ACCENT}
+              padding={{ x: EDITOR_PADDING, y: EDITOR_PADDING }}
+              onChange={(text) => ({ kind: "edited", text })}
+              onFocus={(on) => ({ kind: "editing", on })}
+              sizing={FILL}
+            />
+          </Stack>
         )}
       </Column>
     );

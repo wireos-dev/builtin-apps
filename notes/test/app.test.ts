@@ -523,3 +523,32 @@ test("Aa puts the keyboard away, and the panel's tools leave it away", () => {
   ]);
   expect(bench.display.keyboardFocus).not.toBe(layer);
 });
+
+test("the editor keeps its field when the panel of formats opens and closes", () => {
+  const { bench } = open(390);
+  bench.tapText("New Note");
+  const layer = editor(bench).layer;
+  bench.tapText("Aa");
+  expect(editor(bench).layer).toBe(layer);
+  bench.tapText("Aa");
+  expect(editor(bench).layer).toBe(layer);
+});
+
+test("on a narrow screen the editor has no background of the search field", () => {
+  const { bench, notes } = open(390);
+  const [folder] = notes.folders();
+  notes.createNote(folder?.id ?? "", "# Trip\npassport");
+  bench.sync();
+  bench.tapText("Trip");
+  // FIELD of app.tsx, 0xeeeef2, the search field's background, which
+  // nothing in the editor's pane has.
+  const near = (value: number | undefined, byte: number) =>
+    Math.abs((value ?? 0) - byte / 255) < 1e-6;
+  const field = bench
+    .draw()
+    .filter(
+      ({ kind, color = [] }) =>
+        kind === "fill" && near(color[0], 0xee) && near(color[2], 0xf2),
+    );
+  expect(field).toEqual([]);
+});
