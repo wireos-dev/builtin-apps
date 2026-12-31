@@ -110,8 +110,13 @@ const MAX_ALERTS = 3;
 /** How far a tap on a stepper moves an alarm, and the timer. */
 const ALARM_STEP_MINUTES = 5;
 const TIMER_STEPS = { hour: 3_600_000, minute: 60_000, second: 15_000 };
-/** The timers a tap starts: common lengths, in minutes, picked. */
+/** The timers a tap starts: common lengths, in minutes, picked; shown
+ * in two rows of three, which fit a phone. */
 const TIMER_PRESETS = [1, 3, 5, 10, 15, 30];
+/** The narrowest screen on which the timer's three steppers fit side by
+ * side: each is two buttons of about 36 and a value of 80, with gaps,
+ * about 170, and three with the margins come to about 540. */
+const SIDE_BY_SIDE_WIDTH = 540;
 
 /** What the screen says of when an alarm or the timer can go off: no
  * display can play a sound yet, and the app runs only while the user's
@@ -415,7 +420,7 @@ export class ClockApp implements App<Msg> {
     return (
       <Stack sizing={FILL} style={{ backgroundColor: WHITE }}>
         <Column sizing={FILL} gap={12} padding={Insets.all(16)}>
-          <Label font={TITLE_FONT} color={ACCENT}>
+          <Label font={TITLE_FONT} color={ACCENT} sizing={FILL_WIDTH}>
             Clock
           </Label>
           <Row gap={6} sizing={FILL_WIDTH}>
@@ -741,50 +746,65 @@ export class ClockApp implements App<Msg> {
   private timerPage(): View<Msg> {
     const timer = this.clock.timer();
     const idle = timer.state === "idle";
+    const steppers = [
+      this.timerStepper("hr", TIMER_STEPS.hour),
+      this.timerStepper("min", TIMER_STEPS.minute),
+      this.timerStepper("sec", TIMER_STEPS.second),
+    ];
     return (
-      <Column gap={16} sizing={FILL} horizontal="center">
-        {this.notice()}
-        <Label font={BIG_FONT} color={idle ? TEXT : ACCENT}>
-          {formatCountdown(this.clock.remaining())}
-        </Label>
-        {timer.state !== "idle" && timer.label !== "" && (
-          <Label font={ROW_FONT} color={SECONDARY}>
-            {timer.label}
+      <Scroll sizing={FILL}>
+        <Column gap={16} sizing={FILL_WIDTH} horizontal="center">
+          {this.notice()}
+          <Label font={BIG_FONT} color={idle ? TEXT : ACCENT}>
+            {formatCountdown(this.clock.remaining())}
           </Label>
-        )}
-        {idle ? (
-          <Column gap={10} horizontal="center">
-            {this.timerStepper("hr", TIMER_STEPS.hour)}
-            {this.timerStepper("min", TIMER_STEPS.minute)}
-            {this.timerStepper("sec", TIMER_STEPS.second)}
-            <Row gap={6}>
-              {TIMER_PRESETS.map((minutes) => (
-                <Button
-                  colors={STEP}
-                  onTap={{ kind: "presetTimer", ms: minutes * 60_000 }}
-                >
-                  {`${minutes} min`}
-                </Button>
-              ))}
+          {timer.state !== "idle" && timer.label !== "" && (
+            <Label font={ROW_FONT} color={SECONDARY}>
+              {timer.label}
+            </Label>
+          )}
+          {idle ? (
+            <Column gap={12} horizontal="center">
+              {this.width >= SIDE_BY_SIDE_WIDTH ? (
+                <Row gap={12}>{steppers}</Row>
+              ) : (
+                <Column gap={8} horizontal="center">
+                  {steppers}
+                </Column>
+              )}
+              {[TIMER_PRESETS.slice(0, 3), TIMER_PRESETS.slice(3)].map(
+                (row) => (
+                  <Row gap={6}>
+                    {row.map((minutes) => (
+                      <Button
+                        colors={STEP}
+                        onTap={{ kind: "presetTimer", ms: minutes * 60_000 }}
+                      >
+                        {`${minutes} min`}
+                      </Button>
+                    ))}
+                  </Row>
+                ),
+              )}
+              <Button colors={START} onTap={{ kind: "startTimer" }}>
+                Start
+              </Button>
+            </Column>
+          ) : (
+            <Row gap={16}>
+              <Button colors={STEP} onTap={{ kind: "cancelTimer" }}>
+                Cancel
+              </Button>
+              <Button
+                colors={timer.state === "running" ? STOP : START}
+                onTap={{ kind: "pauseResume" }}
+              >
+                {timer.state === "running" ? "Pause" : "Resume"}
+              </Button>
             </Row>
-            <Button colors={START} onTap={{ kind: "startTimer" }}>
-              Start
-            </Button>
-          </Column>
-        ) : (
-          <Row gap={16}>
-            <Button colors={STEP} onTap={{ kind: "cancelTimer" }}>
-              Cancel
-            </Button>
-            <Button
-              colors={timer.state === "running" ? STOP : START}
-              onTap={{ kind: "pauseResume" }}
-            >
-              {timer.state === "running" ? "Pause" : "Resume"}
-            </Button>
-          </Row>
-        )}
-      </Column>
+          )}
+        </Column>
+      </Scroll>
     );
   }
 

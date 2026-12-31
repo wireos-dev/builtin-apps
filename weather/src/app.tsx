@@ -275,7 +275,7 @@ export class WeatherApp implements App<Msg> {
     return (
       <Stack sizing={FILL} style={{ backgroundColor: WHITE }}>
         <Column sizing={FILL} gap={10} padding={Insets.all(16)}>
-          <Label font={TITLE_FONT} color={ACCENT}>
+          <Label font={TITLE_FONT} color={ACCENT} sizing={FILL_WIDTH}>
             Weather
           </Label>
           {this.placesRow(shown)}
