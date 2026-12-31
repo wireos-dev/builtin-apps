@@ -430,3 +430,14 @@ test("an event at the same time is said in the question and the result", async (
     (back.structuredContent as { overlaps: { title: string }[] }).overlaps,
   ).toMatchObject([{ title: "Dentist" }]);
 });
+
+test("the instructions for the agent say to look a day up before booking it", async () => {
+  const { server } = setUp();
+  const response = (await server.handle({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "server/discover",
+    params: { _meta: META },
+  })) as { result: { instructions: string } };
+  expect(response.result.instructions).toContain("list the events of its day");
+});

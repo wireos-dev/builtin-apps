@@ -328,3 +328,14 @@ test("a long list is cut to fit, and says so", async () => {
   const found = await call("search_reminders", { text: "task", limit: 200 });
   expect((found.structuredContent as { more: boolean }).more).toBe(true);
 });
+
+test("the instructions for the agent say to ask which reminders when the user does not say", async () => {
+  const { server } = setUp();
+  const response = (await server.handle({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "server/discover",
+    params: { _meta: META },
+  })) as { result: { instructions: string } };
+  expect(response.result.instructions).toContain("ask which they want");
+});

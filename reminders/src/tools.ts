@@ -207,8 +207,10 @@ export function remindersTools(
   return new McpServer({
     name: "reminders",
     version,
-    instructions:
+    instructions: [
       "The user's reminders. Times are ISO 8601; a reminder is due on a day, at a time, or never.",
+      "Make the reminders the user names. When the user asks for reminders without saying which, ask which they want, and offer a few to choose from, before you make any.",
+    ].join(" "),
   })
     .tool(
       {

@@ -326,8 +326,11 @@ export function calendarTools(
   return new McpServer({
     name: "calendar",
     version,
-    instructions:
+    instructions: [
       "The user's calendar. Times are ISO 8601; days are listed in the time zone given.",
+      "Before you add an event, or move one to another time, list the events of its day: if one is at the same time, tell the user which, and ask whether to book over it before you call create_event or update_event.",
+      "Change an event with one call of update_event that holds everything that changes, since the user is asked to confirm each call.",
+    ].join(" "),
   })
     .tool(
       {
