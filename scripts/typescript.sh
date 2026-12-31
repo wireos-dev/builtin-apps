@@ -13,12 +13,12 @@ typescript_apps="calculator calendar reminders notes"
 
 # What the apps share, which is checked as they are but is no program:
 # they import its modules by their path.
-typescript_libraries="shared"
+typescript_libraries="shared clock"
 
 typescript_packages="$typescript_apps $typescript_libraries"
 
 # The apps that use WireOS's package, for the system channel.
-wireos_apps="notes calendar reminders"
+wireos_apps="notes calendar reminders clock"
 
 # Makes ViewWire's library ready and links every package to it. With
 # --testing, what the tests need of it is built too.
